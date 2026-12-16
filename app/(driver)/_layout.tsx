@@ -46,7 +46,10 @@ const Layout = () => {
     return <Redirect href="/(auth)/sign-in" />;
   }
 
-  const inTabsGroup = segments[1] === "(tabs)";
+  // useSegments() is a tuple whose shape depends on generated route types,
+  // which don't exist in CI. Treat it as a plain string list.
+  const segmentList = segments as readonly string[];
+  const inTabsGroup = segmentList.includes("(tabs)");
 
   if (driverStatus === "none" || driverStatus === "rejected") {
     if (inTabsGroup) {
@@ -62,7 +65,7 @@ const Layout = () => {
   }
 
   if (driverStatus === "approved" && !inTabsGroup) {
-    const currentRoute = segments[segments.length - 1];
+    const currentRoute = segmentList[segmentList.length - 1];
     if (currentRoute === "register" || currentRoute === "pending") {
       return <Redirect href="/(driver)/(tabs)" />;
     }
