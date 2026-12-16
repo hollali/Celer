@@ -15,15 +15,17 @@ const SignIn = () => {
     email: "",
     password: "",
   });
+  const [loading, setLoading] = useState(false);
 
   const onSignInPress = useCallback(async () => {
-    if (!isLoaded) return;
+    if (!isLoaded || loading) return;
 
     if (!form.email.trim() || !form.password.trim()) {
       Alert.alert("Error", "Please enter your email and password.");
       return;
     }
 
+    setLoading(true);
     try {
       const signInAttempt = await signIn.create({
         identifier: form.email,
@@ -39,11 +41,17 @@ const SignIn = () => {
     } catch (err: any) {
       const message = err?.errors?.[0]?.longMessage ?? "Log in failed. Please try again.";
       Alert.alert("Error", message);
+    } finally {
+      setLoading(false);
     }
-  }, [form, isLoaded, router, setActive, signIn]);
+  }, [form, isLoaded, loading, router, setActive, signIn]);
 
   return (
-    <ScrollView className="flex-1 bg-white dark:bg-dark-bg">
+    <ScrollView
+      className="flex-1 bg-white dark:bg-dark-bg"
+      keyboardShouldPersistTaps="handled"
+      contentContainerStyle={{ flexGrow: 1 }}
+    >
       <View className="flex-1 bg-white dark:bg-dark-bg">
         <View className="relative h-[250px] w-full">
           <Image
@@ -78,7 +86,12 @@ const SignIn = () => {
           >
             Forgot Password?
           </Link>
-          <CustomButton title="Sign In" onPress={onSignInPress} className="mt-6 bg-primary-500" />
+          <CustomButton
+            title="Sign In"
+            onPress={onSignInPress}
+            loading={loading}
+            className="mt-6 bg-primary-500"
+          />
           <OAuth />
           <Link
             href="/sign-up"

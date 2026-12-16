@@ -11,15 +11,17 @@ const ForgotPassword = () => {
   const { signIn, isLoaded } = useSignIn();
   const [email, setEmail] = useState("");
   const [sent, setSent] = useState(false);
+  const [loading, setLoading] = useState(false);
 
   const onResetPress = useCallback(async () => {
-    if (!isLoaded) return;
+    if (!isLoaded || loading) return;
 
     if (!email.trim()) {
       Alert.alert("Error", "Please enter your email address.");
       return;
     }
 
+    setLoading(true);
     try {
       await signIn.create({ identifier: email });
       setSent(true);
@@ -27,11 +29,17 @@ const ForgotPassword = () => {
       const message =
         err?.errors?.[0]?.longMessage ?? "Could not send reset email. Please try again.";
       Alert.alert("Error", message);
+    } finally {
+      setLoading(false);
     }
-  }, [email, isLoaded, signIn]);
+  }, [email, isLoaded, loading, signIn]);
 
   return (
-    <ScrollView className="flex-1 bg-white dark:bg-dark-bg">
+    <ScrollView
+      className="flex-1 bg-white dark:bg-dark-bg"
+      keyboardShouldPersistTaps="handled"
+      contentContainerStyle={{ flexGrow: 1 }}
+    >
       <View className="flex-1 bg-white dark:bg-dark-bg">
         <View className="relative h-[250px] w-full">
           <Image
@@ -72,7 +80,12 @@ const ForgotPassword = () => {
                 keyboardType="email-address"
                 autoCapitalize="none"
               />
-              <CustomButton title="Send Reset Link" onPress={onResetPress} className="mt-6" />
+              <CustomButton
+                title="Send Reset Link"
+                onPress={onResetPress}
+                loading={loading}
+                className="mt-6"
+              />
             </>
           )}
           <Link

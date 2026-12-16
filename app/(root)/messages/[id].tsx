@@ -5,6 +5,7 @@ import { router, useLocalSearchParams } from "expo-router";
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
   ActivityIndicator,
+  Alert,
   FlatList,
   KeyboardAvoidingView,
   Platform,
@@ -14,7 +15,7 @@ import {
   View,
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
-import { a11y, a11yButton, a11yHeader } from "@/lib/accessibility";
+import { a11y, a11yButton } from "@/lib/accessibility";
 import { fetchAPI, useFetch } from "@/lib/fetch";
 import { useTheme } from "@/lib/ThemeContext";
 import { Conversation, Message } from "@/types/type";
@@ -111,13 +112,22 @@ const ErrorState = ({ message, onRetry }: { message: string; onRetry: () => void
 // ─── Main Screen ──────────────────────────────────────────────────────────────
 
 const MessageThread = () => {
-  const { id } = useLocalSearchParams<{ id: string }>();
+  const {
+    id,
+    name: nameParam,
+    role,
+  } = useLocalSearchParams<{
+    id: string;
+    name?: string;
+    role?: string;
+  }>();
+  const viewerRole = role === "driver" ? "driver" : "user";
   const { isDark } = useTheme();
   const { getToken, isLoaded } = useAuth();
   const [inputText, setInputText] = useState("");
   const [sending, setSending] = useState(false);
   const flatListRef = useRef<FlatList>(null);
-  const inputRef = useRef<TextInput>(null);
+  const inputRef = useRef<React.ComponentRef<typeof TextInput>>(null);
 
   const conversationId = Number(id);
 
@@ -143,7 +153,7 @@ const MessageThread = () => {
         flatListRef.current?.scrollToEnd({ animated: true });
       }, 100);
     }
-  }, [messages?.length]);
+  }, [messages]);
 
   // ─── Send Message ─────────────────────────────────────────────────────────
   const handleSend = useCallback(async () => {
@@ -167,8 +177,9 @@ const MessageThread = () => {
         token,
       );
       await refetchMessages();
-    } catch (err) {
+    } catch (e) {
       setInputText(text);
+      Alert.alert("Message not sent", (e as Error).message || "Please try again.");
     } finally {
       setSending(false);
       inputRef.current?.focus();
@@ -206,12 +217,16 @@ const MessageThread = () => {
     return items;
   }, [messages]);
 
-  const renderItem = useCallback(({ item }: { item: FlatItem }) => {
-    if (item.kind === "date") {
-      return <DateSeparator label={item.label} />;
-    }
-    return <MessageBubble item={item.data} isOwn={item.data.sender_type === "user"} />;
-  }, []);
+  const renderItem = useCallback(
+    ({ item }: { item: FlatItem }) => {
+      if (item.kind === "date") {
+        return <DateSeparator label={item.label} />;
+      }
+      const ownSender = viewerRole === "driver" ? "driver" : "user";
+      return <MessageBubble item={item.data} isOwn={item.data.sender_type === ownSender} />;
+    },
+    [viewerRole],
+  );
 
   const keyExtractor = useCallback((item: FlatItem) => item.key, []);
 
@@ -268,7 +283,19 @@ const MessageThread = () => {
           </>
         ) : convLoading ? (
           <ActivityIndicator size="small" color={colors.primary[500]} />
-        ) : null}
+        ) : (
+          <View className="ml-2 flex-1">
+            <Text
+              className="font-JakartaSemiBold text-[15px] text-secondary-900 dark:text-dark-text"
+              numberOfLines={1}
+            >
+              {nameParam || "Conversation"}
+            </Text>
+            <Text className="font-Jakarta text-[11px] text-secondary-500 dark:text-dark-text-secondary">
+              {viewerRole === "driver" ? "Rider" : "Driver & support"}
+            </Text>
+          </View>
+        )}
       </View>
 
       <TouchableOpacity

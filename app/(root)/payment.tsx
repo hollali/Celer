@@ -2,7 +2,7 @@ import { useUser, useAuth } from "@clerk/clerk-expo";
 import { Ionicons } from "@expo/vector-icons";
 import * as WebBrowser from "expo-web-browser";
 import { router, useLocalSearchParams } from "expo-router";
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useMemo, useState } from "react";
 import {
   ActivityIndicator,
   Alert,
@@ -20,11 +20,18 @@ import { CURRENCY_SYMBOL } from "@/constants";
 import { fetchAPI, useFetch } from "@/lib/fetch";
 import { formatTime } from "@/lib/utils";
 import { Ride } from "@/types/type";
-import { a11y, a11yButton, a11yHeader } from "@/lib/accessibility";
+import { a11yButton, a11yHeader } from "@/lib/accessibility";
+import { canPayRide } from "@/lib/ride-status";
 import { useTheme } from "@/lib/ThemeContext";
+import {
+  detectProvider,
+  normalizeGhanaPhone,
+  MOMO_PROVIDERS,
+  MOMO_PROVIDER_LABELS,
+  type MoMoProvider,
+} from "@/lib/momo";
 
 type PaymentMethod = "paystack" | "momo" | "cash";
-type MoMoProvider = "mtn" | "vodafone" | "airteltigo";
 
 const Payment = () => {
   const { user } = useUser();
@@ -39,29 +46,65 @@ const Payment = () => {
     error,
   } = useFetch<Ride[]>("/(api)/ride", getToken, isLoaded);
 
-  const [ride, setRide] = useState<Ride | null>(null);
   const [processing, setProcessing] = useState(false);
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>("paystack");
   const [paymentFailed, setPaymentFailed] = useState(false);
   const [momoPhone, setMomoPhone] = useState("");
   const [momoProvider, setMomoProvider] = useState<MoMoProvider>("mtn");
 
-  useEffect(() => {
-    if (rideData) {
-      try {
-        setRide(JSON.parse(decodeURIComponent(rideData)));
-      } catch {
-        // fall back to fetching from list
-      }
+  const ride = useMemo<Ride | null>(() => {
+    if (!rideData) return null;
+    try {
+      return JSON.parse(decodeURIComponent(rideData));
+    } catch {
+      return null; // fall back to the fetched ride list
     }
   }, [rideData]);
 
-  const pendingRides = useMemo(
-    () => (rides || []).filter((r) => r.payment_status === "pending"),
-    [rides],
-  );
+  // Only completed, unpaid rides can be settled.
+  const pendingRides = useMemo(() => (rides || []).filter((r) => canPayRide(r)), [rides]);
 
-  const selectedRide = ride || pendingRides[0] || null;
+  const selectedRide = ride && canPayRide(ride) ? ride : pendingRides[0] || null;
+
+  const [promoCode, setPromoCode] = useState("");
+  const [applyingPromo, setApplyingPromo] = useState(false);
+  const [appliedPromo, setAppliedPromo] = useState<{
+    rideId: number;
+    code: string;
+    discount: number;
+  } | null>(null);
+
+  const activePromo =
+    selectedRide && appliedPromo?.rideId === selectedRide.ride_id ? appliedPromo : null;
+
+  const payableFare = selectedRide
+    ? Math.max(Number(selectedRide.fare_price) - (activePromo?.discount ?? 0), 0)
+    : 0;
+
+  const applyPromo = async () => {
+    if (!selectedRide || !promoCode.trim() || applyingPromo) return;
+    setApplyingPromo(true);
+    try {
+      const token = await getToken();
+      const result = await fetchAPI(
+        "/(api)/promotions",
+        {
+          method: "POST",
+          body: JSON.stringify({ code: promoCode.trim(), ride_id: selectedRide.ride_id }),
+        },
+        token,
+      );
+      setAppliedPromo({
+        rideId: selectedRide.ride_id,
+        code: result?.data?.code ?? promoCode.trim().toUpperCase(),
+        discount: Number(result?.data?.discount) || 0,
+      });
+    } catch (e) {
+      Alert.alert("Promo not applied", (e as Error).message || "Invalid or expired code.");
+    } finally {
+      setApplyingPromo(false);
+    }
+  };
 
   const handlePayWithPaystack = async () => {
     if (!user?.primaryEmailAddress?.emailAddress) {
@@ -123,16 +166,14 @@ const Payment = () => {
         );
 
         if (verifyResult.verified) {
-          const success = await markAsPaid(selectedRide.ride_id);
-          if (success) {
-            setPaymentFailed(false);
-            Alert.alert("Payment successful", "Thank you for your payment!", [
-              {
-                text: "OK",
-                onPress: () => router.replace("/(root)/(tabs)/rides"),
-              },
-            ]);
-          }
+          // The verify endpoint has already marked the ride as paid.
+          setPaymentFailed(false);
+          Alert.alert("Payment successful", "Thank you for your payment!", [
+            {
+              text: "OK",
+              onPress: () => router.replace("/(root)/(tabs)/rides"),
+            },
+          ]);
         } else {
           Alert.alert("Payment failed", verifyResult.error || "Could not verify payment");
           setPaymentFailed(true);
@@ -181,9 +222,17 @@ const Payment = () => {
       Alert.alert("Error", "No ride selected for payment");
       return;
     }
-    const cleanPhone = momoPhone.replace(/\s/g, "");
-    if (!cleanPhone || cleanPhone.length < 10) {
-      Alert.alert("Error", "Please enter a valid phone number");
+    const cleanPhone = normalizeGhanaPhone(momoPhone);
+    if (!cleanPhone) {
+      Alert.alert("Error", "Please enter a valid Ghanaian mobile number (e.g. 024 123 4567)");
+      return;
+    }
+    const detected = detectProvider(momoPhone);
+    if (detected && detected !== momoProvider) {
+      Alert.alert(
+        "Provider mismatch",
+        `This number looks like ${MOMO_PROVIDER_LABELS[detected]}. Switch the provider or check the number.`,
+      );
       return;
     }
 
@@ -239,16 +288,14 @@ const Payment = () => {
         );
 
         if (verifyResult.verified) {
-          const success = await markAsPaid(selectedRide.ride_id);
-          if (success) {
-            setPaymentFailed(false);
-            Alert.alert("Payment successful", "Thank you for your Mobile Money payment!", [
-              {
-                text: "OK",
-                onPress: () => router.replace("/(root)/(tabs)/rides"),
-              },
-            ]);
-          }
+          // The verify endpoint has already marked the ride as paid.
+          setPaymentFailed(false);
+          Alert.alert("Payment successful", "Thank you for your Mobile Money payment!", [
+            {
+              text: "OK",
+              onPress: () => router.replace("/(root)/(tabs)/rides"),
+            },
+          ]);
         } else {
           Alert.alert("Payment failed", verifyResult.error || "Could not verify payment");
           setPaymentFailed(true);
@@ -431,7 +478,7 @@ const Payment = () => {
                 </Text>
                 <Text className="font-JakartaSemiBold text-base text-slate-900 dark:text-dark-text">
                   {CURRENCY_SYMBOL}
-                  {selectedRide.fare_price}
+                  {payableFare.toFixed(2)}
                 </Text>
               </View>
 
@@ -452,9 +499,53 @@ const Payment = () => {
                 </Text>
                 <Text className="font-JakartaExtraBold text-xl text-primary-500">
                   {CURRENCY_SYMBOL}
-                  {selectedRide.fare_price}
+                  {payableFare.toFixed(2)}
                 </Text>
               </View>
+            </View>
+
+            {/* Promo code */}
+            <View className="mt-4 rounded-2xl border border-slate-200 bg-white p-4 dark:border-dark-border dark:bg-dark-card">
+              <Text className="mb-3 font-JakartaBold text-sm uppercase tracking-wider text-slate-400 dark:text-dark-text-secondary">
+                Promo code
+              </Text>
+              <View className="flex-row">
+                <TextInput
+                  value={promoCode}
+                  onChangeText={setPromoCode}
+                  placeholder="Enter promo code"
+                  placeholderTextColor={isDark ? "#6B7280" : "#9CA3AF"}
+                  autoCapitalize="characters"
+                  autoCorrect={false}
+                  editable={!activePromo}
+                  className="flex-1 rounded-l-xl border border-slate-200 bg-slate-50 px-3 py-3 font-JakartaMedium text-sm text-slate-900 dark:border-dark-border dark:bg-dark-bg dark:text-dark-text"
+                  accessibilityLabel="Promo code"
+                />
+                <TouchableOpacity
+                  onPress={applyPromo}
+                  disabled={applyingPromo || !!activePromo || !promoCode.trim()}
+                  className={`items-center justify-center rounded-r-xl px-4 ${
+                    activePromo ? "bg-emerald-500" : "bg-slate-900 dark:bg-primary-500"
+                  } ${!promoCode.trim() || applyingPromo ? "opacity-50" : ""}`}
+                  accessibilityRole="button"
+                  accessibilityLabel={activePromo ? "Promo applied" : "Apply promo code"}
+                  accessibilityState={{ disabled: applyingPromo || !!activePromo }}
+                >
+                  {applyingPromo ? (
+                    <ActivityIndicator size="small" color="white" />
+                  ) : (
+                    <Text className="font-JakartaMedium text-white">
+                      {activePromo ? "Applied" : "Apply"}
+                    </Text>
+                  )}
+                </TouchableOpacity>
+              </View>
+              {activePromo && (
+                <Text className="mt-2 text-xs text-emerald-700 dark:text-emerald-400">
+                  {activePromo.code}: −{CURRENCY_SYMBOL}
+                  {activePromo.discount.toFixed(2)} off this ride
+                </Text>
+              )}
             </View>
           </>
         ) : (
@@ -464,7 +555,7 @@ const Payment = () => {
               No pending payments
             </Text>
             <Text className="mt-1 text-center font-Jakarta text-sm text-slate-400 dark:text-dark-text-tertiary">
-              All your rides have been paid for.
+              Payment opens once a ride is completed. All completed rides are settled.
             </Text>
             <CustomButton
               title="Go to Rides"
@@ -475,119 +566,125 @@ const Payment = () => {
         )}
 
         {/* Payment method selector */}
-        <Text className="mb-3 mt-6 font-JakartaBold text-xs uppercase tracking-widest text-slate-400 dark:text-dark-text-secondary">
-          Payment method
-        </Text>
+        {selectedRide && (
+          <>
+            <Text className="mb-3 mt-6 font-JakartaBold text-xs uppercase tracking-widest text-slate-400 dark:text-dark-text-secondary">
+              Payment method
+            </Text>
 
-        <View className="flex-row gap-2">
-          <TouchableOpacity
-            onPress={() => setPaymentMethod("paystack")}
-            activeOpacity={0.7}
-            className={`flex-1 items-center rounded-2xl border p-3 ${
-              paymentMethod === "paystack"
-                ? "border-primary-500 bg-primary-100 dark:bg-primary-900/30"
-                : "border-slate-200 bg-white dark:border-dark-border dark:bg-dark-card"
-            }`}
-            {...a11yButton(
-              "Paystack",
-              "Pay online with Paystack",
-              false,
-              paymentMethod === "paystack",
-            )}
-          >
-            <View
-              className={`h-10 w-10 items-center justify-center rounded-full ${paymentMethod === "paystack" ? "bg-primary-500" : "bg-slate-100 dark:bg-dark-bg"}`}
-            >
-              <Ionicons
-                name="card-outline"
-                size={20}
-                color={paymentMethod === "paystack" ? "#FFFFFF" : isDark ? "#F5F5F7" : "#0F172A"}
-              />
-            </View>
-            <Text
-              className={`mt-2 font-JakartaSemiBold text-xs ${paymentMethod === "paystack" ? "text-primary-700 dark:text-primary-300" : "text-slate-900 dark:text-dark-text"}`}
-            >
-              Paystack
-            </Text>
-            <Text
-              className={`mt-0.5 font-JakartaMedium text-[10px] ${paymentMethod === "paystack" ? "text-primary-600 dark:text-primary-400" : "text-slate-500 dark:text-dark-text-secondary"}`}
-            >
-              Card
-            </Text>
-          </TouchableOpacity>
+            <View className="flex-row gap-2">
+              <TouchableOpacity
+                onPress={() => setPaymentMethod("paystack")}
+                activeOpacity={0.7}
+                className={`flex-1 items-center rounded-2xl border p-3 ${
+                  paymentMethod === "paystack"
+                    ? "border-primary-500 bg-primary-100 dark:bg-primary-900/30"
+                    : "border-slate-200 bg-white dark:border-dark-border dark:bg-dark-card"
+                }`}
+                {...a11yButton(
+                  "Paystack",
+                  "Pay online with Paystack",
+                  false,
+                  paymentMethod === "paystack",
+                )}
+              >
+                <View
+                  className={`h-10 w-10 items-center justify-center rounded-full ${paymentMethod === "paystack" ? "bg-primary-500" : "bg-slate-100 dark:bg-dark-bg"}`}
+                >
+                  <Ionicons
+                    name="card-outline"
+                    size={20}
+                    color={
+                      paymentMethod === "paystack" ? "#FFFFFF" : isDark ? "#F5F5F7" : "#0F172A"
+                    }
+                  />
+                </View>
+                <Text
+                  className={`mt-2 font-JakartaSemiBold text-xs ${paymentMethod === "paystack" ? "text-primary-700 dark:text-primary-300" : "text-slate-900 dark:text-dark-text"}`}
+                >
+                  Paystack
+                </Text>
+                <Text
+                  className={`mt-0.5 font-JakartaMedium text-[10px] ${paymentMethod === "paystack" ? "text-primary-600 dark:text-primary-400" : "text-slate-500 dark:text-dark-text-secondary"}`}
+                >
+                  Card
+                </Text>
+              </TouchableOpacity>
 
-          <TouchableOpacity
-            onPress={() => setPaymentMethod("momo")}
-            activeOpacity={0.7}
-            className={`flex-1 items-center rounded-2xl border p-3 ${
-              paymentMethod === "momo"
-                ? "border-primary-500 bg-primary-100 dark:bg-primary-900/30"
-                : "border-slate-200 bg-white dark:border-dark-border dark:bg-dark-card"
-            }`}
-            {...a11yButton(
-              "Mobile Money",
-              "Pay with MTN MoMo, Vodafone, or AirtelTigo",
-              false,
-              paymentMethod === "momo",
-            )}
-          >
-            <View
-              className={`h-10 w-10 items-center justify-center rounded-full ${paymentMethod === "momo" ? "bg-primary-500" : "bg-slate-100 dark:bg-dark-bg"}`}
-            >
-              <Ionicons
-                name="phone-portrait-outline"
-                size={20}
-                color={paymentMethod === "momo" ? "#FFFFFF" : isDark ? "#F5F5F7" : "#0F172A"}
-              />
-            </View>
-            <Text
-              className={`mt-2 font-JakartaSemiBold text-xs ${paymentMethod === "momo" ? "text-primary-700 dark:text-primary-300" : "text-slate-900 dark:text-dark-text"}`}
-            >
-              MoMo
-            </Text>
-            <Text
-              className={`mt-0.5 font-JakartaMedium text-[10px] ${paymentMethod === "momo" ? "text-primary-600 dark:text-primary-400" : "text-slate-500 dark:text-dark-text-secondary"}`}
-            >
-              Mobile
-            </Text>
-          </TouchableOpacity>
+              <TouchableOpacity
+                onPress={() => setPaymentMethod("momo")}
+                activeOpacity={0.7}
+                className={`flex-1 items-center rounded-2xl border p-3 ${
+                  paymentMethod === "momo"
+                    ? "border-primary-500 bg-primary-100 dark:bg-primary-900/30"
+                    : "border-slate-200 bg-white dark:border-dark-border dark:bg-dark-card"
+                }`}
+                {...a11yButton(
+                  "Mobile Money",
+                  "Pay with MTN MoMo, Vodafone, or AirtelTigo",
+                  false,
+                  paymentMethod === "momo",
+                )}
+              >
+                <View
+                  className={`h-10 w-10 items-center justify-center rounded-full ${paymentMethod === "momo" ? "bg-primary-500" : "bg-slate-100 dark:bg-dark-bg"}`}
+                >
+                  <Ionicons
+                    name="phone-portrait-outline"
+                    size={20}
+                    color={paymentMethod === "momo" ? "#FFFFFF" : isDark ? "#F5F5F7" : "#0F172A"}
+                  />
+                </View>
+                <Text
+                  className={`mt-2 font-JakartaSemiBold text-xs ${paymentMethod === "momo" ? "text-primary-700 dark:text-primary-300" : "text-slate-900 dark:text-dark-text"}`}
+                >
+                  MoMo
+                </Text>
+                <Text
+                  className={`mt-0.5 font-JakartaMedium text-[10px] ${paymentMethod === "momo" ? "text-primary-600 dark:text-primary-400" : "text-slate-500 dark:text-dark-text-secondary"}`}
+                >
+                  Mobile
+                </Text>
+              </TouchableOpacity>
 
-          <TouchableOpacity
-            onPress={() => setPaymentMethod("cash")}
-            activeOpacity={0.7}
-            className={`flex-1 items-center rounded-2xl border p-3 ${
-              paymentMethod === "cash"
-                ? "border-primary-500 bg-primary-100 dark:bg-primary-900/30"
-                : "border-slate-200 bg-white dark:border-dark-border dark:bg-dark-card"
-            }`}
-            {...a11yButton(
-              "Cash",
-              "Pay the driver directly with cash",
-              false,
-              paymentMethod === "cash",
-            )}
-          >
-            <View
-              className={`h-10 w-10 items-center justify-center rounded-full ${paymentMethod === "cash" ? "bg-primary-500" : "bg-slate-100 dark:bg-dark-bg"}`}
-            >
-              <Ionicons
-                name="cash-outline"
-                size={20}
-                color={paymentMethod === "cash" ? "#FFFFFF" : isDark ? "#F5F5F7" : "#0F172A"}
-              />
+              <TouchableOpacity
+                onPress={() => setPaymentMethod("cash")}
+                activeOpacity={0.7}
+                className={`flex-1 items-center rounded-2xl border p-3 ${
+                  paymentMethod === "cash"
+                    ? "border-primary-500 bg-primary-100 dark:bg-primary-900/30"
+                    : "border-slate-200 bg-white dark:border-dark-border dark:bg-dark-card"
+                }`}
+                {...a11yButton(
+                  "Cash",
+                  "Pay the driver directly with cash",
+                  false,
+                  paymentMethod === "cash",
+                )}
+              >
+                <View
+                  className={`h-10 w-10 items-center justify-center rounded-full ${paymentMethod === "cash" ? "bg-primary-500" : "bg-slate-100 dark:bg-dark-bg"}`}
+                >
+                  <Ionicons
+                    name="cash-outline"
+                    size={20}
+                    color={paymentMethod === "cash" ? "#FFFFFF" : isDark ? "#F5F5F7" : "#0F172A"}
+                  />
+                </View>
+                <Text
+                  className={`mt-2 font-JakartaSemiBold text-xs ${paymentMethod === "cash" ? "text-primary-700 dark:text-primary-300" : "text-slate-900 dark:text-dark-text"}`}
+                >
+                  Cash
+                </Text>
+                <Text
+                  className={`mt-0.5 font-JakartaMedium text-[10px] ${paymentMethod === "cash" ? "text-primary-600 dark:text-primary-400" : "text-slate-500 dark:text-dark-text-secondary"}`}
+                >
+                  Driver
+                </Text>
+              </TouchableOpacity>
             </View>
-            <Text
-              className={`mt-2 font-JakartaSemiBold text-xs ${paymentMethod === "cash" ? "text-primary-700 dark:text-primary-300" : "text-slate-900 dark:text-dark-text"}`}
-            >
-              Cash
-            </Text>
-            <Text
-              className={`mt-0.5 font-JakartaMedium text-[10px] ${paymentMethod === "cash" ? "text-primary-600 dark:text-primary-400" : "text-slate-500 dark:text-dark-text-secondary"}`}
-            >
-              Driver
-            </Text>
-          </TouchableOpacity>
-        </View>
+          </>
+        )}
 
         {/* MoMo phone input */}
         {paymentMethod === "momo" && selectedRide && (
@@ -598,7 +695,7 @@ const Payment = () => {
 
             {/* Provider selector */}
             <View className="mb-3 flex-row gap-2">
-              {(["mtn", "vodafone", "airteltigo"] as MoMoProvider[]).map((p) => (
+              {MOMO_PROVIDERS.map((p) => (
                 <TouchableOpacity
                   key={p}
                   onPress={() => setMomoProvider(p)}
@@ -629,16 +726,23 @@ const Payment = () => {
               </Text>
               <TextInput
                 className="flex-1 py-3 font-JakartaMedium text-sm text-slate-900 dark:text-dark-text"
-                placeholder="Mobile number"
+                placeholder="24 123 4567"
                 placeholderTextColor={isDark ? "#6B7280" : "#9CA3AF"}
                 keyboardType="phone-pad"
                 value={momoPhone}
-                onChangeText={setMomoPhone}
-                maxLength={10}
+                onChangeText={(text) => {
+                  setMomoPhone(text);
+                  const detected = detectProvider(text);
+                  if (detected) setMomoProvider(detected);
+                }}
+                maxLength={12}
+                accessibilityLabel="Mobile Money phone number"
               />
             </View>
             <Text className="mt-2 text-xs text-slate-400 dark:text-dark-text-tertiary">
-              You'll receive a prompt on your phone to confirm
+              {detectProvider(momoPhone)
+                ? `${MOMO_PROVIDER_LABELS[detectProvider(momoPhone)!]} detected · you'll receive a prompt to confirm`
+                : "You'll receive a prompt on your phone to confirm"}
             </Text>
           </View>
         )}
@@ -653,8 +757,8 @@ const Payment = () => {
                     processing
                       ? "Processing..."
                       : paymentFailed
-                        ? `Retry Pay ${CURRENCY_SYMBOL}${selectedRide.fare_price}`
-                        : `Pay ${CURRENCY_SYMBOL}${selectedRide.fare_price} with Paystack`
+                        ? `Retry Pay ${CURRENCY_SYMBOL}${payableFare.toFixed(2)}`
+                        : `Pay ${CURRENCY_SYMBOL}${payableFare.toFixed(2)} with Paystack`
                   }
                   onPress={handlePayWithPaystack}
                   disabled={processing}
@@ -678,11 +782,11 @@ const Payment = () => {
                     processing
                       ? "Processing..."
                       : paymentFailed
-                        ? `Retry Pay ${CURRENCY_SYMBOL}${selectedRide.fare_price}`
-                        : `Pay ${CURRENCY_SYMBOL}${selectedRide.fare_price} with MoMo`
+                        ? `Retry Pay ${CURRENCY_SYMBOL}${payableFare.toFixed(2)}`
+                        : `Pay ${CURRENCY_SYMBOL}${payableFare.toFixed(2)} with MoMo`
                   }
                   onPress={handlePayWithMomo}
-                  disabled={processing || !momoPhone || momoPhone.length < 10}
+                  disabled={processing || !normalizeGhanaPhone(momoPhone)}
                 />
                 {processing && <ActivityIndicator size="small" color="#0286FF" className="mt-2" />}
                 {paymentFailed && (
@@ -702,7 +806,7 @@ const Payment = () => {
                   title={
                     processing
                       ? "Confirming..."
-                      : `Pay ${CURRENCY_SYMBOL}${selectedRide.fare_price} with Cash`
+                      : `Pay ${CURRENCY_SYMBOL}${payableFare.toFixed(2)} with Cash`
                   }
                   onPress={handlePayWithCash}
                   disabled={processing}

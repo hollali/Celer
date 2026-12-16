@@ -2,8 +2,11 @@ import { icons } from "@/constants";
 import { Tabs } from "expo-router";
 import { BlurView } from "expo-blur";
 import { Image, ImageSourcePropType, Platform, View } from "react-native";
+import { useAuth } from "@clerk/clerk-expo";
 import { useTheme } from "@/lib/ThemeContext";
+import { useFetch } from "@/lib/fetch";
 import { useTabStore } from "@/store";
+import { Conversation } from "@/types/type";
 
 const TabIcon = ({ source, focused }: { source: ImageSourcePropType; focused: boolean }) => (
   <View
@@ -23,6 +26,16 @@ const TabIcon = ({ source, focused }: { source: ImageSourcePropType; focused: bo
 export default function Layout() {
   const { isDark, useLiquidGlass } = useTheme();
   const tabBarVisible = useTabStore((s) => s.tabBarVisible);
+  const { getToken, isLoaded, isSignedIn } = useAuth();
+  const { data: conversations } = useFetch<Conversation[]>(
+    "/(api)/chat",
+    getToken,
+    isLoaded && Boolean(isSignedIn),
+  );
+  const unreadMessages = (conversations ?? []).reduce(
+    (total, conversation) => total + (conversation.user_unread || 0),
+    0,
+  );
 
   const tabBarStyle: Record<string, unknown> = {
     backgroundColor: useLiquidGlass ? "transparent" : isDark ? "#1C1C1E" : "#333333",
@@ -43,7 +56,6 @@ export default function Layout() {
 
   return (
     <Tabs
-      initialRouteName="home"
       screenOptions={{
         tabBarActiveTintColor: "white",
         tabBarInactiveTintColor: "white",
@@ -88,6 +100,8 @@ export default function Layout() {
           title: "Chat",
           headerShown: false,
           tabBarIcon: ({ focused }) => <TabIcon source={icons.chat} focused={focused} />,
+          tabBarBadge: unreadMessages > 0 ? unreadMessages : undefined,
+          tabBarBadgeStyle: { backgroundColor: "#EF4444", color: "#FFFFFF" },
           tabBarAccessibilityLabel: "Chat tab — messages with drivers and support",
         }}
       />

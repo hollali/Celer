@@ -1,6 +1,23 @@
 import { MarkerData } from "@/types/type";
 import { BASE_FARE, FARE_RATE_PER_KM, FARE_RATE_PER_MINUTE, OSRM_BASE } from "@/constants";
 
+/** Great-circle distance between two coordinates, in kilometers. */
+export function getDistanceKm(
+  lat1: number,
+  lon1: number,
+  lat2: number,
+  lon2: number,
+): number {
+  const earthRadiusKm = 6371;
+  const toRad = (value: number) => (value * Math.PI) / 180;
+  const dLat = toRad(lat2 - lat1);
+  const dLon = toRad(lon2 - lon1);
+  const a =
+    Math.sin(dLat / 2) ** 2 +
+    Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(dLon / 2) ** 2;
+  return 2 * earthRadiusKm * Math.asin(Math.sqrt(a));
+}
+
 export const generateMarkersFromData = ({
   data,
   userLatitude,
@@ -21,6 +38,54 @@ export const generateMarkersFromData = ({
       title: `${driver.first_name} ${driver.last_name}`,
     };
   });
+};
+
+export interface RouteResult {
+  coordinates: { latitude: number; longitude: number }[];
+  durationMin: number;
+  distanceKm: number;
+}
+
+/** Fetches the driving route (geometry + ETA) between two points from OSRM. */
+export const getRoute = async ({
+  originLatitude,
+  originLongitude,
+  destinationLatitude,
+  destinationLongitude,
+}: {
+  originLatitude: number | null;
+  originLongitude: number | null;
+  destinationLatitude: number | null;
+  destinationLongitude: number | null;
+}): Promise<RouteResult | null> => {
+  if (
+    originLatitude == null ||
+    originLongitude == null ||
+    destinationLatitude == null ||
+    destinationLongitude == null
+  ) {
+    return null;
+  }
+
+  try {
+    const url = `${OSRM_BASE}/route/v1/driving/${originLongitude},${originLatitude};${destinationLongitude},${destinationLatitude}?overview=full&geometries=geojson`;
+    const response = await fetch(url);
+    const data = await response.json();
+    const route = data.routes?.[0];
+    if (!route) return null;
+
+    const coordinates: { latitude: number; longitude: number }[] = (
+      route.geometry?.coordinates ?? []
+    ).map(([longitude, latitude]: [number, number]) => ({ latitude, longitude }));
+
+    return {
+      coordinates,
+      durationMin: Math.max(1, Math.round((route.duration || 0) / 60)),
+      distanceKm: (route.distance || 0) / 1000,
+    };
+  } catch {
+    return null;
+  }
 };
 
 export const calculateRegion = ({

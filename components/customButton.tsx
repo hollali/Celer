@@ -1,4 +1,4 @@
-import { Text, TouchableOpacity } from "react-native";
+import { ActivityIndicator, Text, TouchableOpacity } from "react-native";
 
 import { ButtonProps } from "@/types/type";
 import { a11yButton } from "@/lib/accessibility";
@@ -42,19 +42,27 @@ const CustomButton = ({
   IconRight,
   className,
   disabled,
+  loading,
   ...props
 }: ButtonProps) => {
+  const isDisabled = disabled || loading;
   return (
     <TouchableOpacity
       onPress={onPress}
-      disabled={disabled}
-      className={`flex flex-row items-center justify-center rounded-full p-3 shadow-md shadow-neutral-400/70 dark:shadow-dark-border ${getBgVariantStyle(bgVariant)} ${disabled ? "opacity-50" : ""} ${className}`}
-      {...a11yButton(title, undefined, disabled)}
+      disabled={isDisabled}
+      className={`flex flex-row items-center justify-center rounded-full p-3 shadow-md shadow-neutral-400/70 dark:shadow-dark-border ${getBgVariantStyle(bgVariant)} ${isDisabled ? "opacity-50" : ""} ${className}`}
+      {...a11yButton(title, loading ? "Loading" : undefined, isDisabled)}
       {...props}
     >
-      {IconLeft && <IconLeft />}
-      <Text className={`text-lg font-bold ${getTextVariantStyle(textVariant)}`}>{title}</Text>
-      {IconRight && <IconRight />}
+      {loading ? (
+        <ActivityIndicator color="white" />
+      ) : (
+        <>
+          {IconLeft && <IconLeft />}
+          <Text className={`text-lg font-bold ${getTextVariantStyle(textVariant)}`}>{title}</Text>
+          {IconRight && <IconRight />}
+        </>
+      )}
     </TouchableOpacity>
   );
 };

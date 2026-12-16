@@ -1,5 +1,6 @@
 import { useOAuth, useAuth } from "@clerk/clerk-expo";
 import { router } from "expo-router";
+import { useState } from "react";
 import { Alert, Image, Text, View } from "react-native";
 import CustomButton from "@/components/customButton";
 import { icons } from "@/constants";
@@ -9,20 +10,27 @@ import { a11y } from "@/lib/accessibility";
 const OAuth = () => {
   const { startOAuthFlow } = useOAuth({ strategy: "oauth_google" });
   const { getToken } = useAuth();
+  const [loading, setLoading] = useState(false);
 
   const handleGoogleSignIn = async () => {
-    const result = await googleOAuth(startOAuthFlow, getToken);
+    if (loading) return;
+    setLoading(true);
+    try {
+      const result = await googleOAuth(startOAuthFlow, getToken);
 
-    if (result.code === "session_exists") {
-      Alert.alert("Success", "You're already signed in. Redirecting to home screen.");
-      router.replace("/(root)/(tabs)/home");
-      return;
-    }
+      if (result.code === "session_exists") {
+        Alert.alert("Success", "You're already signed in. Redirecting to home screen.");
+        router.replace("/(root)/(tabs)/home");
+        return;
+      }
 
-    Alert.alert(result.success ? "Success" : "Error", result.message);
+      Alert.alert(result.success ? "Success" : "Error", result.message);
 
-    if (result.success) {
-      router.replace("/(root)/(tabs)/home");
+      if (result.success) {
+        router.replace("/(root)/(tabs)/home");
+      }
+    } finally {
+      setLoading(false);
     }
   };
 
@@ -58,6 +66,7 @@ const OAuth = () => {
         bgVariant="outline"
         textVariant="primary"
         onPress={handleGoogleSignIn}
+        loading={loading}
       />
     </View>
   );

@@ -29,6 +29,8 @@ const Layout = () => {
       <Stack.Screen name="appearance" />
       <Stack.Screen name="edit-profile" />
       <Stack.Screen name="ride-history" />
+      <Stack.Screen name="rate-ride" />
+      <Stack.Screen name="track-ride" />
       <Stack.Screen name="payment" />
       <Stack.Screen name="promotions" />
       <Stack.Screen name="safety" />

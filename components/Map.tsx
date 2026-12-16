@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import { Text, View } from "react-native";
 import { WebView } from "react-native-webview";
 
@@ -39,7 +39,9 @@ function buildMapHtml(): string {
   parts.push("  maxZoom: 19,");
   parts.push('  attribution: "© OpenStreetMap contributors"');
   parts.push("}).addTo(map);");
-  parts.push("var userMarker = null, userCircle = null, driverMarkers = {}, destMarker = null;");
+  parts.push(
+    "var userMarker = null, userCircle = null, driverMarkers = {}, destMarker = null, routeLine = null;",
+  );
   parts.push("function createIcon(color, imageUrl) {");
   parts.push(
     '  if (imageUrl) return L.divIcon({ className: "custom-marker", html: "<div style=\\"width:36px;height:36px;border-radius:50%;border:3px solid " + color + ";box-shadow:0 2px 6px rgba(0,0,0,0.3);overflow:hidden;background:white;\\"><img src=\\"" + imageUrl + "\\" style=\\"width:100%;height:100%;object-fit:cover;\\" /></div>", iconSize: [36, 36], iconAnchor: [18, 18] });',
@@ -103,6 +105,16 @@ function buildMapHtml(): string {
     "    else destMarker = L.marker([data.destination.lat, data.destination.lng], { icon: destIcon, zIndexOffset: 500 }).addTo(map);",
   );
   parts.push("  }");
+  parts.push("  if (data.route && data.route.length > 1) {");
+  parts.push("    var latlngs = data.route.map(function(p) { return [p.lat, p.lng]; });");
+  parts.push("    var isNew = !routeLine;");
+  parts.push(
+    "    if (routeLine) { routeLine.setLatLngs(latlngs); } else { routeLine = L.polyline(latlngs, { color: '#0286FF', weight: 5, opacity: 0.85 }).addTo(map); }",
+  );
+  parts.push(
+    "    if (data.fitRoute && isNew) { map.fitBounds(routeLine.getBounds(), { padding: [30, 30] }); }",
+  );
+  parts.push("  }");
   parts.push("}");
   parts.push("function onMessage(event) {");
   parts.push(
@@ -120,15 +132,40 @@ function buildMapHtml(): string {
 
 const MAP_HTML = buildMapHtml();
 
-const Map = () => {
-  const { userLatitude, userLongitude, destinationLatitude, destinationLongitude } =
-    useLocationStore();
+// react-native-webview v14 types default the generic to `undefined`, which
+// collapses props to `never` under strict TS. Use a permissive alias.
+const WebViewCompat = WebView as unknown as React.ComponentType<any>;
+
+interface MapProps {
+  /** Override the store location (e.g. a ride's pickup point). */
+  userLocation?: { latitude: number; longitude: number } | null;
+  /** Override the store destination (e.g. a ride's drop-off point). */
+  destination?: { latitude: number; longitude: number } | null;
+  /** Additional markers rendered alongside the store drivers. */
+  extraMarkers?: MarkerData[];
+  /** Driving route to draw on the map. */
+  route?: { latitude: number; longitude: number }[];
+  /** Zoom the map to the route the first time it is drawn. */
+  fitRoute?: boolean;
+}
+
+const Map = ({ userLocation, destination, extraMarkers, route, fitRoute }: MapProps = {}) => {
+  const store = useLocationStore();
+  const userLatitude = userLocation?.latitude ?? store.userLatitude;
+  const userLongitude = userLocation?.longitude ?? store.userLongitude;
+  const destinationLatitude = destination?.latitude ?? store.destinationLatitude;
+  const destinationLongitude = destination?.longitude ?? store.destinationLongitude;
 
   const { drivers, selectedDriver } = useDriverStore();
 
-  const [markers, setMarkers] = useState<MarkerData[]>([]);
+  const driverList = useMemo(() => {
+    if (!extraMarkers?.length) return drivers;
+    const extraIds = new Set(extraMarkers.map((m) => m.id));
+    return [...drivers.filter((d) => !extraIds.has(d.id)), ...extraMarkers];
+  }, [drivers, extraMarkers]);
+
   const [mapError, setMapError] = useState(false);
-  const webViewRef = useRef<WebView>(null);
+  const webViewRef = useRef<any>(null);
 
   const region = calculateRegion({
     userLatitude,
@@ -137,17 +174,15 @@ const Map = () => {
     destinationLongitude,
   });
 
-  useEffect(() => {
-    if (Array.isArray(drivers) && drivers.length > 0) {
-      if (!userLatitude || !userLongitude) return;
-      const newMarkers = generateMarkersFromData({
-        data: drivers,
-        userLatitude,
-        userLongitude,
-      });
-      setMarkers(newMarkers);
-    }
-  }, [drivers, userLatitude, userLongitude]);
+  // Derived from props/store rather than kept in state.
+  const markers = useMemo<MarkerData[]>(() => {
+    if (!driverList.length || !userLatitude || !userLongitude) return [];
+    return generateMarkersFromData({
+      data: driverList,
+      userLatitude,
+      userLongitude,
+    });
+  }, [driverList, userLatitude, userLongitude]);
 
   useEffect(() => {
     if (!webViewRef.current) return;
@@ -173,6 +208,10 @@ const Map = () => {
         destinationLatitude && destinationLongitude
           ? { lat: destinationLatitude, lng: destinationLongitude }
           : null,
+      route: route?.length
+        ? route.map((point) => ({ lat: point.latitude, lng: point.longitude }))
+        : null,
+      fitRoute: Boolean(fitRoute),
     });
 
     webViewRef.current.postMessage(message);
@@ -184,6 +223,8 @@ const Map = () => {
     destinationLongitude,
     userLatitude,
     userLongitude,
+    route,
+    fitRoute,
   ]);
 
   if (mapError) {
@@ -198,7 +239,7 @@ const Map = () => {
 
   return (
     <View style={{ flex: 1 }}>
-      <WebView
+      <WebViewCompat
         ref={webViewRef}
         source={{ html: MAP_HTML, baseUrl: "" }}
         style={{ flex: 1 }}
@@ -206,8 +247,8 @@ const Map = () => {
         javaScriptEnabled
         domStorageEnabled
         accessibilityLabel="Map showing your location and nearby drivers"
-        onMessage={(event) => {}}
-        onError={(e) => {
+        onMessage={(_event: any) => {}}
+        onError={(e: any) => {
           console.log("WebView error:", e);
           setMapError(true);
         }}
@@ -233,6 +274,10 @@ const Map = () => {
                 destinationLatitude && destinationLongitude
                   ? { lat: destinationLatitude, lng: destinationLongitude }
                   : null,
+              route: route?.length
+                ? route.map((point) => ({ lat: point.latitude, lng: point.longitude }))
+                : null,
+              fitRoute: Boolean(fitRoute),
             });
             webViewRef.current?.postMessage(initMessage);
           }, 1500);

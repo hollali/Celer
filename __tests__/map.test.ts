@@ -1,4 +1,4 @@
-import { generateMarkersFromData, calculateRegion } from "@/lib/map";
+import { generateMarkersFromData, calculateRegion, getDistanceKm } from "@/lib/map";
 import { MarkerData } from "@/types/type";
 
 describe("generateMarkersFromData", () => {
@@ -75,6 +75,24 @@ describe("generateMarkersFromData", () => {
     });
 
     expect(markers).toHaveLength(0);
+  });
+});
+
+describe("getDistanceKm", () => {
+  it("returns 0 for the same point", () => {
+    expect(getDistanceKm(5.6037, -0.187, 5.6037, -0.187)).toBeCloseTo(0, 5);
+  });
+
+  it("estimates the Accra to Tema distance", () => {
+    const distance = getDistanceKm(5.6037, -0.187, 5.6698, -0.0166);
+    expect(distance).toBeGreaterThan(15);
+    expect(distance).toBeLessThan(25);
+  });
+
+  it("is symmetric", () => {
+    const a = getDistanceKm(5.6037, -0.187, 5.6698, -0.0166);
+    const b = getDistanceKm(5.6698, -0.0166, 5.6037, -0.187);
+    expect(a).toBeCloseTo(b, 6);
   });
 });
 

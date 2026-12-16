@@ -1,5 +1,12 @@
 import { authenticateRequest, unauthorizedResponse } from "@/lib/api-auth";
 import sql from "@/lib/neon";
+import {
+  detectProvider,
+  normalizeGhanaPhone,
+  MOMO_PROVIDER_LABELS,
+  MOMO_PROVIDERS,
+} from "@/lib/momo";
+import { notifyUser } from "@/lib/push-server";
 import crypto from "crypto";
 
 const paystackSecretKey = process.env.PAYSTACK_SECRET_KEY;
@@ -31,12 +38,15 @@ export async function POST(request: Request) {
       }
 
       const rides = await sql`
-        SELECT ride_id, fare_price FROM rides
+        SELECT ride_id, fare_price, ride_status FROM rides
         WHERE ride_id = ${rideId} AND user_id = ${user.dbUserId}
         LIMIT 1
       `;
       if (rides.length === 0) {
         return Response.json({ error: "Ride not found" }, { status: 404 });
+      }
+      if (rides[0].ride_status !== "completed") {
+        return Response.json({ error: "You can only pay for a completed ride" }, { status: 400 });
       }
 
       const dbAmount = Number(rides[0].fare_price);
@@ -119,20 +129,32 @@ export async function POST(request: Request) {
       const rideId = txRecord[0]?.ride_id;
       if (rideId) {
         const rides = await sql`
-          SELECT fare_price FROM rides WHERE ride_id = ${rideId} LIMIT 1
+          SELECT fare_price, user_id, ride_status FROM rides WHERE ride_id = ${rideId} LIMIT 1
         `;
-        if (rides.length > 0) {
-          const expectedAmount = Math.round(Number(rides[0].fare_price) * 100);
-          const paidAmount = data.data.amount;
-          if (paidAmount !== expectedAmount) {
-            return Response.json({ error: "Amount mismatch" }, { status: 400 });
-          }
+        if (rides.length === 0 || rides[0].ride_status !== "completed") {
+          return Response.json({ error: "Ride is not completed" }, { status: 400 });
+        }
+        const expectedAmount = Math.round(Number(rides[0].fare_price) * 100);
+        if (data.data.amount !== expectedAmount) {
+          return Response.json({ error: "Amount mismatch" }, { status: 400 });
         }
 
-        await sql`
-          UPDATE rides SET payment_status = 'paid', ride_status = 'accepted'
-          WHERE ride_id = ${rideId} AND payment_status = 'pending'
+        const paidRide = await sql`
+          UPDATE rides SET payment_status = 'paid'
+          WHERE ride_id = ${rideId} AND ride_status = 'completed'
+            AND payment_status = 'pending'
+          RETURNING user_id
         `;
+
+        if (paidRide[0]?.user_id) {
+          await notifyUser(
+            paidRide[0].user_id,
+            "Payment received",
+            `We received your payment of GH₵${(data.data.amount / 100).toFixed(2)}.`,
+            "ride",
+            { ride_id: rideId },
+          );
+        }
       }
 
       await sql`
@@ -189,21 +211,41 @@ async function initializeMomo(
     return Response.json({ error: "Phone number and provider are required" }, { status: 400 });
   }
 
-  const validProviders = ["mtn", "vodafone", "airteltigo"];
-  if (!validProviders.includes(provider.toLowerCase())) {
+  if (!MOMO_PROVIDERS.includes(provider.toLowerCase() as (typeof MOMO_PROVIDERS)[number])) {
     return Response.json(
       { error: "Invalid provider. Use mtn, vodafone, or airteltigo" },
       { status: 400 },
     );
   }
 
+  const normalizedPhone = normalizeGhanaPhone(phone);
+  if (!normalizedPhone) {
+    return Response.json(
+      { error: "Invalid Ghanaian phone number (expected 0XX XXX XXXX)" },
+      { status: 400 },
+    );
+  }
+
+  const detectedProvider = detectProvider(phone);
+  if (detectedProvider && detectedProvider !== provider.toLowerCase()) {
+    return Response.json(
+      {
+        error: `This number belongs to ${MOMO_PROVIDER_LABELS[detectedProvider]}, not ${MOMO_PROVIDER_LABELS[provider.toLowerCase() as (typeof MOMO_PROVIDERS)[number]]}`,
+      },
+      { status: 400 },
+    );
+  }
+
   const rides = await sql`
-    SELECT ride_id, fare_price FROM rides
+    SELECT ride_id, fare_price, ride_status FROM rides
     WHERE ride_id = ${rideId} AND user_id = ${user.dbUserId}
     LIMIT 1
   `;
   if (rides.length === 0) {
     return Response.json({ error: "Ride not found" }, { status: 404 });
+  }
+  if (rides[0].ride_status !== "completed") {
+    return Response.json({ error: "You can only pay for a completed ride" }, { status: 400 });
   }
 
   const dbAmount = Number(rides[0].fare_price);
@@ -217,10 +259,10 @@ async function initializeMomo(
     body: JSON.stringify({
       amount: String(Math.round(dbAmount * 100)),
       email: user.email,
-      metadata: { ride_id: rideId, clerk_id: user.clerkId, phone, provider },
+      metadata: { ride_id: rideId, clerk_id: user.clerkId, phone: normalizedPhone, provider },
       channels: ["mobile_money"],
       mobile_money: {
-        phone,
+        phone: normalizedPhone,
         provider: provider.toUpperCase(),
       },
       callback_url: "celer://payment/callback",
@@ -305,10 +347,23 @@ async function handleWebhook(request: Request) {
     }
 
     if (rideId) {
-      await sql`
-        UPDATE rides SET payment_status = 'paid', ride_status = 'accepted'
-        WHERE ride_id = ${rideId} AND payment_status = 'pending'
+      // Never regress a ride that is already accepted/in progress/completed.
+      const paidRide = await sql`
+        UPDATE rides SET payment_status = 'paid'
+        WHERE ride_id = ${rideId} AND ride_status = 'completed'
+          AND payment_status = 'pending'
+        RETURNING user_id
       `;
+
+      if (paidRide[0]?.user_id) {
+        await notifyUser(
+          paidRide[0].user_id,
+          "Payment received",
+          `We received your payment of GH₵${(event.data.amount / 100).toFixed(2)}.`,
+          "ride",
+          { ride_id: rideId },
+        );
+      }
     }
 
     await sql`

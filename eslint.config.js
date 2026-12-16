@@ -9,6 +9,8 @@ module.exports = defineConfig([
     ignores: ["dist/*", "assets/map/leaflet.js"],
     rules: {
       "react/no-unescaped-entities": "off",
+      // The app intentionally loads data in mount effects; keep this as a hint.
+      "react-hooks/set-state-in-effect": "warn",
     },
   },
 ]);

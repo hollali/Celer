@@ -3,19 +3,23 @@ import { tokenCache } from "@clerk/clerk-expo/token-cache";
 import { useFonts } from "expo-font";
 import { Stack } from "expo-router";
 import * as SplashScreen from "expo-splash-screen";
-import { useEffect } from "react";
-import { StatusBar } from "react-native";
+import { useCallback } from "react";
+import { StatusBar, View } from "react-native";
 import "react-native-reanimated";
 import "./global.css";
 import { ThemeProvider } from "@/lib/ThemeContext";
 import { TokenSync } from "@/components/TokenSync";
 import { NetworkStatus } from "@/components/NetworkStatus";
 import { ErrorBoundary } from "@/components/ErrorBoundary";
+import "@/lib/location-task";
 
 // Prevent the splash screen from auto-hiding before asset loading is complete.
 void SplashScreen.preventAutoHideAsync().catch((error) => {
   console.warn("Failed to prevent splash screen auto-hide:", error);
 });
+
+// Fade the splash out instead of cutting to a white frame.
+SplashScreen.setOptions({ duration: 500, fade: true });
 
 const publishableKey = process.env.EXPO_PUBLIC_CLERK_PUBLISHABLE_KEY!;
 if (!publishableKey) {
@@ -25,7 +29,7 @@ if (!publishableKey) {
 }
 
 export default function RootLayout() {
-  const [loaded] = useFonts({
+  const [loaded, fontError] = useFonts({
     "Jakarta-Bold": require("../assets/fonts/PlusJakartaSans-Bold.ttf"),
     "Jakarta-ExtraBold": require("../assets/fonts/PlusJakartaSans-ExtraBold.ttf"),
     "Jakarta-ExtraLight": require("../assets/fonts/PlusJakartaSans-ExtraLight.ttf"),
@@ -35,35 +39,39 @@ export default function RootLayout() {
     "Jakarta-SemiBold": require("../assets/fonts/PlusJakartaSans-SemiBold.ttf"),
   });
 
-  useEffect(() => {
-    if (loaded) {
+  // Hide only once the first screen has laid out, so there is no blank frame.
+  // Hide on success or failure: a font error must never trap the app on the splash.
+  const onLayoutRootView = useCallback(() => {
+    if (loaded || fontError) {
       void SplashScreen.hideAsync().catch((error) => {
         console.warn("Failed to hide splash screen:", error);
       });
     }
-  }, [loaded]);
+  }, [loaded, fontError]);
 
-  if (!loaded) {
+  if (!loaded && !fontError) {
     return null;
   }
 
   return (
     <ClerkProvider tokenCache={tokenCache} publishableKey={publishableKey}>
       <ClerkLoaded>
-        <TokenSync />
-        <NetworkStatus />
-        <ThemeProvider>
-          <ErrorBoundary>
-            <StatusBar barStyle="dark-content" />
-            <Stack>
-              <Stack.Screen name="index" options={{ headerShown: false }} />
-              <Stack.Screen name="(root)" options={{ headerShown: false }} />
-              <Stack.Screen name="(driver)" options={{ headerShown: false }} />
-              <Stack.Screen name="(auth)" options={{ headerShown: false }} />
-              <Stack.Screen name="+not-found" />
-            </Stack>
-          </ErrorBoundary>
-        </ThemeProvider>
+        <View style={{ flex: 1 }} onLayout={onLayoutRootView}>
+          <TokenSync />
+          <NetworkStatus />
+          <ThemeProvider>
+            <ErrorBoundary>
+              <StatusBar barStyle="dark-content" />
+              <Stack>
+                <Stack.Screen name="index" options={{ headerShown: false }} />
+                <Stack.Screen name="(root)" options={{ headerShown: false }} />
+                <Stack.Screen name="(driver)" options={{ headerShown: false }} />
+                <Stack.Screen name="(auth)" options={{ headerShown: false }} />
+                <Stack.Screen name="+not-found" />
+              </Stack>
+            </ErrorBoundary>
+          </ThemeProvider>
+        </View>
       </ClerkLoaded>
     </ClerkProvider>
   );

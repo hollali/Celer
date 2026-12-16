@@ -30,6 +30,7 @@ export async function GET(request: Request) {
           current_latitude, current_longitude
         FROM drivers
         WHERE is_available = TRUE
+          AND current_latitude IS NOT NULL AND current_longitude IS NOT NULL
           AND vehicle_type = ${vehicleType}
           AND current_latitude BETWEEN ${minLat} AND ${maxLat}
           AND current_longitude BETWEEN ${minLng} AND ${maxLng}
@@ -42,6 +43,7 @@ export async function GET(request: Request) {
           current_latitude, current_longitude
         FROM drivers
         WHERE is_available = TRUE
+          AND current_latitude IS NOT NULL AND current_longitude IS NOT NULL
           AND current_latitude BETWEEN ${minLat} AND ${maxLat}
           AND current_longitude BETWEEN ${minLng} AND ${maxLng}
       `;
@@ -52,7 +54,9 @@ export async function GET(request: Request) {
           car_seats, rating, vehicle_type,
           current_latitude, current_longitude
         FROM drivers
-        WHERE is_available = TRUE AND vehicle_type = ${vehicleType}
+        WHERE is_available = TRUE
+          AND current_latitude IS NOT NULL AND current_longitude IS NOT NULL
+          AND vehicle_type = ${vehicleType}
       `;
     } else {
       query = sql`
@@ -62,6 +66,7 @@ export async function GET(request: Request) {
           current_latitude, current_longitude
         FROM drivers
         WHERE is_available = TRUE
+          AND current_latitude IS NOT NULL AND current_longitude IS NOT NULL
       `;
     }
 

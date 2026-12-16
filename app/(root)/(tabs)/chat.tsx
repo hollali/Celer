@@ -1,4 +1,4 @@
-import { useUser, useAuth } from "@clerk/clerk-expo";
+import { useAuth } from "@clerk/clerk-expo";
 import { colors } from "@/constants";
 import { Ionicons } from "@expo/vector-icons";
 import { BlurView } from "expo-blur";
@@ -16,10 +16,11 @@ import {
   View,
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
+import { AppModal } from "@/components/AppModal";
 import { a11y, a11yButton, a11yHeader } from "@/lib/accessibility";
-import { useFetch } from "@/lib/fetch";
+import { fetchAPI, useFetch } from "@/lib/fetch";
 import { useTheme } from "@/lib/ThemeContext";
-import { Conversation } from "@/types/type";
+import { Conversation, Ride } from "@/types/type";
 
 // ─── Badge config ─────────────────────────────────────────────────────────────
 
@@ -254,18 +255,36 @@ const FilterChip = ({
 
 const ActiveRideBanner = () => {
   const { isDark, useLiquidGlass } = useTheme();
+  const { getToken, isLoaded } = useAuth();
+  const { data: activeRide } = useFetch<Ride | null>("/(api)/ride?active=true", getToken, isLoaded);
 
-  const bannerContent = (onPress: () => void) => (
+  if (!activeRide) return null;
+
+  const statusLabel =
+    activeRide.ride_status === "requested"
+      ? "Finding a driver"
+      : activeRide.ride_status === "accepted"
+        ? "Driver on the way"
+        : activeRide.ride_status === "arrived"
+          ? "Driver arrived"
+          : "Ride in progress";
+
+  const openTracking = () => router.push(`/(root)/track-ride?ride_id=${activeRide.ride_id}`);
+
+  const bannerContent = (
     <View className="flex-row items-center">
       <View className="h-12 w-12 items-center justify-center rounded-full bg-primary-500">
         <Ionicons name="car-sport-outline" size={22} color="white" />
       </View>
       <View className="ml-3 flex-1">
         <Text className="font-JakartaBold text-sm text-primary-500 dark:text-primary-400">
-          Active Ride
+          Active Ride · {statusLabel}
         </Text>
-        <Text className="mt-0.5 font-Jakarta text-[11px] text-secondary-500 dark:text-dark-text-secondary">
-          Tap to view live trip
+        <Text
+          className="mt-0.5 font-Jakarta text-[11px] text-secondary-500 dark:text-dark-text-secondary"
+          numberOfLines={1}
+        >
+          {activeRide.destination_address}
         </Text>
       </View>
       <View className="h-8 w-8 items-center justify-center rounded-full bg-primary-500/10 dark:bg-primary-500/20">
@@ -278,15 +297,16 @@ const ActiveRideBanner = () => {
     return (
       <TouchableOpacity
         activeOpacity={0.85}
+        onPress={openTracking}
         style={{ marginHorizontal: 16, marginTop: 16, borderRadius: 20, overflow: "hidden" }}
-        {...a11yButton("Active ride", "Open live trip chat")}
+        {...a11yButton("Active ride", "Open live trip tracking")}
       >
         <BlurView
           intensity={80}
           tint={isDark ? "systemMaterialDark" : "systemThinMaterialLight"}
           style={{ flexDirection: "row", alignItems: "center", padding: 16 }}
         >
-          {bannerContent(() => {})}
+          {bannerContent}
         </BlurView>
       </TouchableOpacity>
     );
@@ -295,10 +315,11 @@ const ActiveRideBanner = () => {
   return (
     <TouchableOpacity
       activeOpacity={0.85}
+      onPress={openTracking}
       className="mx-5 mt-4 flex-row items-center rounded-2xl bg-primary-500 p-4"
-      {...a11yButton("Active ride", "Open live trip chat")}
+      {...a11yButton("Active ride", "Open live trip tracking")}
     >
-      {bannerContent(() => {})}
+      {bannerContent}
     </TouchableOpacity>
   );
 };
@@ -331,6 +352,7 @@ const HeaderContent = ({
   setQuery,
   activeFilter,
   setActiveFilter,
+  onNewMessage,
 }: {
   totalUnread: number;
   isDark: boolean;
@@ -338,6 +360,7 @@ const HeaderContent = ({
   setQuery: (q: string) => void;
   activeFilter: Filter;
   setActiveFilter: (f: Filter) => void;
+  onNewMessage: () => void;
 }) => (
   <>
     <View className="mb-4 flex-row items-center justify-between">
@@ -358,7 +381,7 @@ const HeaderContent = ({
         )}
       </View>
       <TouchableOpacity
-        onPress={() => Alert.alert("Coming Soon", "New message feature coming soon!")}
+        onPress={onNewMessage}
         className="h-11 w-11 items-center justify-center rounded-full bg-primary-500"
         {...a11yButton("New message", "Compose a new message")}
       >
@@ -431,14 +454,11 @@ type ListItem =
 // ─── Main Screen ──────────────────────────────────────────────────────────────
 
 const Chat = () => {
-  const { user } = useUser();
   const { isDark, useLiquidGlass } = useTheme();
   const { getToken, isLoaded } = useAuth();
   const [query, setQuery] = useState("");
   const [activeFilter, setActiveFilter] = useState<Filter>("All");
   const listRef = useRef<FlatList>(null);
-
-  const email = user?.primaryEmailAddress?.emailAddress;
 
   const {
     data: conversations,
@@ -498,6 +518,69 @@ const Chat = () => {
     return totalUnread;
   }, [totalUnread, loading]);
 
+  const startConversation = useCallback(
+    async (kind: "support" | "safety" | "promo") => {
+      try {
+        const token = await getToken();
+        const flags =
+          kind === "support"
+            ? { is_support: true }
+            : kind === "safety"
+              ? { is_safety: true }
+              : { is_promo: true };
+        const result = await fetchAPI(
+          "/(api)/chat",
+          { method: "POST", body: JSON.stringify(flags) },
+          token,
+        );
+        const conversationId = result?.data?.id;
+        if (conversationId) {
+          await refetch();
+          router.push(`/(root)/messages/${conversationId}`);
+        } else {
+          Alert.alert("Error", "Could not start a conversation.");
+        }
+      } catch (e) {
+        Alert.alert("Error", (e as Error).message || "Could not start a conversation.");
+      }
+    },
+    [getToken, refetch],
+  );
+
+  const [composeOpen, setComposeOpen] = useState(false);
+
+  const handleNewMessage = useCallback(() => setComposeOpen(true), []);
+
+  const COMPOSE_OPTIONS: {
+    kind: "support" | "safety" | "promo";
+    label: string;
+    description: string;
+    icon: keyof typeof Ionicons.glyphMap;
+    color: string;
+  }[] = [
+    {
+      kind: "support",
+      label: "Celer Support",
+      description: "Help with rides, payments or your account",
+      icon: "headset-outline",
+      color: "#2F855A",
+    },
+    {
+      kind: "safety",
+      label: "Safety Team",
+      description: "Report a safety concern or emergency",
+      icon: "shield-checkmark-outline",
+      color: "#E53E3E",
+    },
+    {
+      kind: "promo",
+      label: "Celer Rewards",
+      description: "Ask about promotions and offers",
+      icon: "pricetags-outline",
+      color: "#CA8A04",
+    },
+  ];
+
   const renderHeader = () => {
     if (useLiquidGlass) {
       return (
@@ -519,6 +602,7 @@ const Chat = () => {
             setQuery={setQuery}
             activeFilter={activeFilter}
             setActiveFilter={setActiveFilter}
+            onNewMessage={handleNewMessage}
           />
         </BlurView>
       );
@@ -532,6 +616,7 @@ const Chat = () => {
           setQuery={setQuery}
           activeFilter={activeFilter}
           setActiveFilter={setActiveFilter}
+          onNewMessage={handleNewMessage}
         />
       </View>
     );
@@ -589,7 +674,7 @@ const Chat = () => {
       <TouchableOpacity
         activeOpacity={0.85}
         onPress={() => router.push("/help")}
-        className="absolute bottom-8 right-5 h-14 w-14 items-center justify-center rounded-full bg-secondary-900 shadow-lg dark:bg-primary-500"
+        className="absolute bottom-28 right-5 h-14 w-14 items-center justify-center rounded-full bg-secondary-900 shadow-lg dark:bg-primary-500"
         style={{
           shadowColor: "#000",
           shadowOffset: { width: 0, height: 4 },
@@ -601,6 +686,46 @@ const Chat = () => {
       >
         <Ionicons name="headset-outline" size={24} color="white" />
       </TouchableOpacity>
+
+      <AppModal visible={composeOpen} onClose={() => setComposeOpen(false)}>
+        <View className="rounded-t-3xl bg-white p-5 pb-8 dark:bg-dark-card">
+          <View className="mb-4 flex-row items-center justify-between">
+            <Text className="font-JakartaBold text-lg text-secondary-900 dark:text-dark-text">
+              New message
+            </Text>
+            <TouchableOpacity onPress={() => setComposeOpen(false)} {...a11yButton("Close")}>
+              <Ionicons name="close" size={22} color={colors.general[800]} />
+            </TouchableOpacity>
+          </View>
+          {COMPOSE_OPTIONS.map((option) => (
+            <TouchableOpacity
+              key={option.kind}
+              onPress={() => {
+                setComposeOpen(false);
+                startConversation(option.kind);
+              }}
+              className="mb-2 flex-row items-center rounded-2xl border border-general-300 p-3 dark:border-dark-border"
+              {...a11yButton(option.label, option.description)}
+            >
+              <View
+                className="h-11 w-11 items-center justify-center rounded-full"
+                style={{ backgroundColor: `${option.color}1A` }}
+              >
+                <Ionicons name={option.icon} size={20} color={option.color} />
+              </View>
+              <View className="ml-3 flex-1">
+                <Text className="font-JakartaSemiBold text-sm text-secondary-900 dark:text-dark-text">
+                  {option.label}
+                </Text>
+                <Text className="mt-0.5 font-Jakarta text-[11px] text-secondary-500 dark:text-dark-text-secondary">
+                  {option.description}
+                </Text>
+              </View>
+              <Ionicons name="chevron-forward" size={16} color={colors.general[800]} />
+            </TouchableOpacity>
+          ))}
+        </View>
+      </AppModal>
     </SafeAreaView>
   );
 };

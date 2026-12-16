@@ -1,5 +1,6 @@
 import { useUser, useAuth } from "@clerk/clerk-expo";
-import { router } from "expo-router";
+import { router, useFocusEffect } from "expo-router";
+import { Ionicons } from "@expo/vector-icons";
 import * as Location from "expo-location";
 import React, { useCallback, useEffect, useState } from "react";
 import {
@@ -21,8 +22,9 @@ import { GlassView } from "@/components/GlassView";
 import PlaceInput from "@/components/PlaceInput";
 import Map from "@/components/Map";
 import { icons, CURRENCY_SYMBOL } from "@/constants";
-import { fetchAPI } from "@/lib/fetch";
-import { calculateDriverTimes } from "@/lib/map";
+import { fetchAPI, useFetch } from "@/lib/fetch";
+import { calculateDriverTimes, getRoute } from "@/lib/map";
+import { Notification as AppNotification, Ride } from "@/types/type";
 import { useLocationStore, useDriverStore, useTabStore } from "@/store";
 import { useTheme } from "@/lib/ThemeContext";
 import { useNetworkStatus } from "@/lib/network";
@@ -40,7 +42,7 @@ const Home = () => {
   const { user } = useUser();
   const { getToken, isLoaded } = useAuth();
   const { isDark, useLiquidGlass } = useTheme();
-  const { setUserLocation, setDestinationLocation, userLatitude, userLongitude } =
+  const { setUserLocation, setDestinationLocation, userLatitude, userLongitude, userAddress } =
     useLocationStore();
   const { drivers, selectedDriver, setSelectedDriver, setDrivers, clearSelectedDriver } =
     useDriverStore();
@@ -49,19 +51,45 @@ const Home = () => {
   const [loadingDrivers, setLoadingDrivers] = useState(false);
   const [driverError, setDriverError] = useState<string | null>(null);
   const [rideRequested, setRideRequested] = useState(false);
+  const [routeLine, setRouteLine] = useState<{ latitude: number; longitude: number }[] | undefined>(
+    undefined,
+  );
+  const [routeInfo, setRouteInfo] = useState<{
+    durationMin: number;
+    distanceKm: number;
+  } | null>(null);
+  const [quote, setQuote] = useState<{
+    fare_price: number;
+    ride_time: number;
+    ride_distance: number;
+  } | null>(null);
   const [bookingRide, setBookingRide] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [locationStatus, setLocationStatus] = useState<
     "loading" | "granted" | "denied" | "unavailable"
   >("loading");
 
-  useEffect(() => {
-    if (isLoaded) {
-      requestLocation();
-    }
-  }, [isLoaded]);
+  const { data: activeRide, refetch: refetchActiveRide } = useFetch<Ride | null>(
+    "/(api)/ride?active=true",
+    getToken,
+    isLoaded,
+  );
 
-  const requestLocation = async () => {
+  const { data: unreadNotifications } = useFetch<AppNotification[]>(
+    "/(api)/notifications?unread=true",
+    getToken,
+    isLoaded,
+  );
+  const unreadCount = unreadNotifications?.length ?? 0;
+
+  // Refresh the active ride whenever the rider comes back to Home.
+  useFocusEffect(
+    useCallback(() => {
+      if (isLoaded) refetchActiveRide();
+    }, [isLoaded, refetchActiveRide]),
+  );
+
+  const requestLocation = useCallback(async () => {
     setLocationStatus("loading");
     try {
       const { status } = await Location.requestForegroundPermissionsAsync();
@@ -115,13 +143,17 @@ const Home = () => {
     } catch {
       setLocationStatus("unavailable");
     }
-  };
+  }, []);
+
+  useEffect(() => {
+    if (isLoaded) requestLocation();
+  }, [isLoaded, requestLocation]);
 
   const handleRefresh = useCallback(async () => {
     setRefreshing(true);
     await requestLocation();
     setRefreshing(false);
-  }, []);
+  }, [requestLocation]);
 
   const handleRetryDrivers = useCallback(
     async (location: { latitude: number; longitude: number; address: string }) => {
@@ -167,6 +199,48 @@ const Home = () => {
     [getToken, setDrivers, setSelectedDriver],
   );
 
+  const updateRoute = useCallback(
+    async (
+      origin: { latitude: number; longitude: number },
+      destination: { latitude: number; longitude: number },
+    ) => {
+      const result = await getRoute({
+        originLatitude: origin.latitude,
+        originLongitude: origin.longitude,
+        destinationLatitude: destination.latitude,
+        destinationLongitude: destination.longitude,
+      });
+      if (result) {
+        setRouteLine(result.coordinates);
+        setRouteInfo({ durationMin: result.durationMin, distanceKm: result.distanceKm });
+      }
+    },
+    [],
+  );
+
+  const fetchQuote = useCallback(
+    async (
+      origin: { latitude: number; longitude: number },
+      destination: { latitude: number; longitude: number },
+    ) => {
+      try {
+        const token = await getToken();
+        const params = new URLSearchParams({
+          quote: "true",
+          origin_latitude: String(origin.latitude),
+          origin_longitude: String(origin.longitude),
+          destination_latitude: String(destination.latitude),
+          destination_longitude: String(destination.longitude),
+        });
+        const result = await fetchAPI(`/(api)/ride?${params.toString()}`, undefined, token);
+        if (result?.data) setQuote(result.data);
+      } catch {
+        setQuote(null);
+      }
+    },
+    [getToken],
+  );
+
   const handleDestinationPress = async (location: {
     latitude: number;
     longitude: number;
@@ -176,9 +250,24 @@ const Home = () => {
       Alert.alert("No Connection", "You need an internet connection to find drivers.");
       return;
     }
+    const currentLocation = useLocationStore.getState();
+    if (!currentLocation.userLatitude || !currentLocation.userLongitude) {
+      Alert.alert(
+        "Location needed",
+        "Enable location access so we can pick you up from where you are.",
+      );
+      return;
+    }
     setDestinationLocation(location);
     setRideRequested(true);
     setDriverError(null);
+
+    const pickup = useLocationStore.getState();
+    if (pickup.userLatitude && pickup.userLongitude) {
+      const origin = { latitude: pickup.userLatitude, longitude: pickup.userLongitude };
+      updateRoute(origin, location);
+      fetchQuote(origin, location);
+    }
 
     try {
       setLoadingDrivers(true);
@@ -224,8 +313,13 @@ const Home = () => {
       return;
     }
     const driver = drivers.find((d) => d.id === selectedDriver);
-    const originAddress = useLocationStore.getState().userAddress;
-    const destAddress = useLocationStore.getState().destinationAddress;
+    const state = useLocationStore.getState();
+    const originAddress = state.userAddress;
+    const destAddress = state.destinationAddress;
+    if (!state.userLatitude || !state.userLongitude) {
+      Alert.alert("Location needed", "Enable location access to request a ride.");
+      return;
+    }
     if (!driver || !originAddress || !destAddress) return;
 
     setBookingRide(true);
@@ -242,8 +336,6 @@ const Home = () => {
             origin_longitude: useLocationStore.getState().userLongitude,
             destination_latitude: useLocationStore.getState().destinationLatitude,
             destination_longitude: useLocationStore.getState().destinationLongitude,
-            payment_status: "pending",
-            driver_id: driver.id,
           }),
         },
         token,
@@ -252,25 +344,23 @@ const Home = () => {
       setRideRequested(false);
       clearSelectedDriver();
       setDestinationLocation({ latitude: 0, longitude: 0, address: "" });
+      setRouteLine(undefined);
+      setRouteInfo(null);
+      setQuote(null);
 
       const rideData = newRide?.data?.[0] || newRide?.data;
-      Alert.alert("Ride Booked", "Your driver is on the way! Pay after you arrive.", [
-        {
-          text: "Pay Now",
-          onPress: () =>
-            router.push(`/(root)/payment?rideData=${encodeURIComponent(JSON.stringify(rideData))}`),
-        },
-        { text: "Pay Later", style: "cancel" },
-      ]);
+      if (rideData?.ride_id) {
+        router.push(`/(root)/track-ride?ride_id=${rideData.ride_id}`);
+      } else {
+        Alert.alert("Ride Booked", "Your request was sent. Check the Rides tab for updates.");
+      }
     } catch (e) {
-      Alert.alert(
-        "Booking Failed",
-        "Could not book ride. Please check your connection and try again.",
-        [
-          { text: "Retry", onPress: handleConfirmRide },
-          { text: "Cancel", style: "cancel" },
-        ],
-      );
+      const message =
+        (e as Error).message || "Could not book ride. Please check your connection and try again.";
+      Alert.alert("Booking Failed", message, [
+        { text: "Retry", onPress: handleConfirmRide },
+        { text: "Cancel", style: "cancel" },
+      ]);
     } finally {
       setBookingRide(false);
     }
@@ -281,6 +371,9 @@ const Home = () => {
     setDriverError(null);
     clearSelectedDriver();
     setDestinationLocation({ latitude: 0, longitude: 0, address: "" });
+    setRouteLine(undefined);
+    setRouteInfo(null);
+    setQuote(null);
   };
 
   const assignedDriver = rideRequested ? drivers.find((d) => d.id === selectedDriver) : null;
@@ -298,26 +391,45 @@ const Home = () => {
             Where are you headed today?
           </Text>
         </View>
-        <TouchableOpacity
-          onPress={() => router.push("/profile")}
-          className="h-10 w-10 items-center justify-center overflow-hidden rounded-full bg-general-300"
-          {...a11yButton("View profile", "Navigate to your account settings")}
-        >
-          {user?.imageUrl ? (
-            <Image
-              source={{ uri: user.imageUrl }}
-              className="h-full w-full"
-              resizeMode="cover"
-              {...a11yImage("Your profile photo")}
-            />
-          ) : (
-            <Image
-              source={icons.profile}
-              className="h-5 w-5"
-              {...a11yImage("Profile placeholder")}
-            />
-          )}
-        </TouchableOpacity>
+        <View className="flex-row items-center gap-2">
+          <TouchableOpacity
+            onPress={() => router.push("/notifications")}
+            className="relative h-10 w-10 items-center justify-center rounded-full bg-general-300 dark:bg-dark-card"
+            {...a11yButton(
+              "Notifications",
+              unreadCount > 0 ? `${unreadCount} unread notifications` : "No unread notifications",
+            )}
+          >
+            <Ionicons name="notifications-outline" size={20} color="#0286FF" />
+            {unreadCount > 0 && (
+              <View className="absolute -right-0.5 -top-0.5 h-4 min-w-4 items-center justify-center rounded-full bg-red-500 px-1">
+                <Text className="font-JakartaBold text-[9px] text-white">
+                  {unreadCount > 9 ? "9+" : unreadCount}
+                </Text>
+              </View>
+            )}
+          </TouchableOpacity>
+          <TouchableOpacity
+            onPress={() => router.push("/profile")}
+            className="h-10 w-10 items-center justify-center overflow-hidden rounded-full bg-general-300"
+            {...a11yButton("View profile", "Navigate to your account settings")}
+          >
+            {user?.imageUrl ? (
+              <Image
+                source={{ uri: user.imageUrl }}
+                className="h-full w-full"
+                resizeMode="cover"
+                {...a11yImage("Your profile photo")}
+              />
+            ) : (
+              <Image
+                source={icons.profile}
+                className="h-5 w-5"
+                {...a11yImage("Profile placeholder")}
+              />
+            )}
+          </TouchableOpacity>
+        </View>
       </View>
 
       {/* Offline banner */}
@@ -345,9 +457,39 @@ const Home = () => {
         </View>
       )}
 
+      {/* Active ride */}
+      {activeRide && (
+        <TouchableOpacity
+          onPress={() => router.push(`/(root)/track-ride?ride_id=${activeRide.ride_id}`)}
+          activeOpacity={0.8}
+          className="mx-5 mt-3 flex-row items-center rounded-xl bg-primary-100 p-3 dark:bg-primary-900/30"
+          {...a11yButton("Active ride", "Open live tracking for your current ride")}
+        >
+          <View className="mr-3 h-2.5 w-2.5 rounded-full bg-primary-500" />
+          <View className="flex-1">
+            <Text className="font-JakartaBold text-sm text-primary-700 dark:text-primary-300">
+              {activeRide.ride_status === "requested"
+                ? "Finding a driver..."
+                : activeRide.ride_status === "accepted"
+                  ? "Driver on the way"
+                  : activeRide.ride_status === "arrived"
+                    ? "Driver has arrived"
+                    : "Ride in progress"}
+            </Text>
+            <Text
+              className="font-JakartaMedium text-xs text-primary-600 dark:text-primary-400"
+              numberOfLines={1}
+            >
+              {activeRide.destination_address}
+            </Text>
+          </View>
+          <Text className="font-JakartaBold text-sm text-primary-500">Track ›</Text>
+        </TouchableOpacity>
+      )}
+
       {/* Map */}
       <View className="mx-5 mt-4 flex-1 overflow-hidden rounded-2xl">
-        <Map />
+        <Map route={routeLine} fitRoute />
       </View>
 
       {/* Bottom Panel */}
@@ -382,6 +524,27 @@ const Home = () => {
         >
           {!rideRequested ? (
             <>
+              {/* Pickup is always the rider's current location. */}
+              <TouchableOpacity
+                onPress={handleRefresh}
+                activeOpacity={0.7}
+                className="mb-2 flex-row items-center rounded-xl bg-white px-4 py-3 dark:bg-dark-card"
+                {...a11yButton(
+                  "Pickup location",
+                  "Rides start from your current location. Tap to refresh it.",
+                )}
+              >
+                <View className="mr-2 h-2.5 w-2.5 rounded-full bg-primary-500" />
+                <Text
+                  className="flex-1 font-JakartaMedium text-sm text-black dark:text-dark-text"
+                  numberOfLines={1}
+                >
+                  {userAddress ||
+                    (locationStatus === "loading" ? "Locating..." : "Current location unavailable")}
+                </Text>
+                <Ionicons name="locate-outline" size={16} color="#0286FF" />
+              </TouchableOpacity>
+
               <PlaceInput
                 icon={icons.target}
                 initialLocation="Where to?"
@@ -460,10 +623,10 @@ const Home = () => {
                     <View className="items-end">
                       <Text className="font-JakartaExtraBold text-lg text-primary-500">
                         {CURRENCY_SYMBOL}
-                        {assignedDriver.price}
+                        {quote ? quote.fare_price.toFixed(2) : assignedDriver.price}
                       </Text>
                       <Text className="mt-1 text-xs text-general-200 dark:text-dark-text-secondary">
-                        ~{Math.round(assignedDriver.time || 0)} min
+                        ~{Math.round(quote?.ride_time ?? assignedDriver.time ?? 0)} min
                       </Text>
                     </View>
                   </View>
@@ -474,6 +637,14 @@ const Home = () => {
                     >
                       📍 {useLocationStore.getState().destinationAddress}
                     </Text>
+                    <Text className="mt-1 text-[10px] text-general-200 dark:text-dark-text-tertiary">
+                      Nearest available driver · you'll be matched when you request
+                    </Text>
+                    {routeInfo && (
+                      <Text className="mt-1 text-[10px] text-primary-500">
+                        Trip ~{routeInfo.durationMin} min · {routeInfo.distanceKm.toFixed(1)} km
+                      </Text>
+                    )}
                   </View>
                 </View>
               ) : (

@@ -1,10 +1,22 @@
+import { useAuth } from "@clerk/clerk-expo";
 import { Ionicons } from "@expo/vector-icons";
 import { router } from "expo-router";
-import React, { useState } from "react";
-import { Alert, ScrollView, Switch, Text, TouchableOpacity, View } from "react-native";
+import * as Linking from "expo-linking";
+import React, { useEffect, useState } from "react";
+import {
+  ActivityIndicator,
+  Alert,
+  ScrollView,
+  Share,
+  Switch,
+  Text,
+  TouchableOpacity,
+  View,
+} from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { a11y, a11yButton, a11ySwitch, a11yHeader } from "@/lib/accessibility";
 import { useTheme } from "@/lib/ThemeContext";
+import { fetchAPI, useFetch } from "@/lib/fetch";
 
 const legalDocs = [
   {
@@ -31,9 +43,98 @@ const legalDocs = [
 
 const Legal = () => {
   const { isDark } = useTheme();
+  const { getToken, isLoaded, signOut } = useAuth();
   const [expanded, setExpanded] = useState<string | null>("privacy");
   const [analyticsConsent, setAnalyticsConsent] = useState(true);
   const [marketingConsent, setMarketingConsent] = useState(false);
+  const [exporting, setExporting] = useState(false);
+  const [deleting, setDeleting] = useState(false);
+
+  const { data: consents } = useFetch<{
+    analytics_consent: boolean;
+    marketing_consent: boolean;
+  }>("/(api)/legal-consents", getToken, isLoaded);
+
+  useEffect(() => {
+    if (!consents) return;
+    setAnalyticsConsent(Boolean(consents.analytics_consent));
+    setMarketingConsent(Boolean(consents.marketing_consent));
+  }, [consents]);
+
+  const updateConsent = async (patch: {
+    analytics_consent?: boolean;
+    marketing_consent?: boolean;
+  }) => {
+    try {
+      const token = await getToken();
+      await fetchAPI(
+        "/(api)/legal-consents",
+        { method: "PATCH", body: JSON.stringify(patch) },
+        token,
+      );
+    } catch (e) {
+      Alert.alert("Error", (e as Error).message || "Could not save your preference.");
+    }
+  };
+
+  const exportData = async () => {
+    if (exporting) return;
+    setExporting(true);
+    try {
+      const token = await getToken();
+      const [profile, rides, ratings, notifications, tickets] = await Promise.all([
+        fetchAPI("/(api)/user", undefined, token),
+        fetchAPI("/(api)/ride", undefined, token),
+        fetchAPI("/(api)/ratings", undefined, token),
+        fetchAPI("/(api)/notifications", undefined, token),
+        fetchAPI("/(api)/support-tickets", undefined, token),
+      ]);
+      const payload = {
+        exported_at: new Date().toISOString(),
+        profile: profile?.data,
+        rides: rides?.data,
+        ratings: ratings?.data,
+        notifications: notifications?.data,
+        support_tickets: tickets?.data,
+      };
+      await Share.share({
+        title: "My Celer data",
+        message: JSON.stringify(payload, null, 2),
+      });
+    } catch (e) {
+      Alert.alert("Export failed", (e as Error).message || "Please try again.");
+    } finally {
+      setExporting(false);
+    }
+  };
+
+  const deleteData = () => {
+    Alert.alert(
+      "Delete my data",
+      "This permanently deletes your Celer profile, rides, messages, ratings and settings. You will be signed out. This cannot be undone.",
+      [
+        { text: "Cancel", style: "cancel" },
+        {
+          text: "Delete",
+          style: "destructive",
+          onPress: async () => {
+            if (deleting) return;
+            setDeleting(true);
+            try {
+              const token = await getToken();
+              await fetchAPI("/(api)/user", { method: "DELETE" }, token);
+              await signOut();
+              router.replace("/(auth)/sign-in");
+            } catch (e) {
+              Alert.alert("Error", (e as Error).message || "Could not delete your data.");
+            } finally {
+              setDeleting(false);
+            }
+          },
+        },
+      ],
+    );
+  };
 
   return (
     <SafeAreaView className="flex-1 bg-slate-50 dark:bg-dark-bg">
@@ -88,6 +189,18 @@ const Legal = () => {
                     </Text>
                     <TouchableOpacity
                       className="mt-3 self-start rounded-full bg-slate-900 px-4 py-2 dark:bg-primary-500"
+                      onPress={() =>
+                        Alert.alert(doc.title, `${doc.summary}\n\nNeed the full document?`, [
+                          { text: "Close", style: "cancel" },
+                          {
+                            text: "Email support",
+                            onPress: () =>
+                              Linking.openURL(
+                                `mailto:legal@celer.app?subject=${encodeURIComponent(doc.title)}`,
+                              ),
+                          },
+                        ])
+                      }
                       {...a11yButton(`Read full ${doc.title} document`)}
                     >
                       <Text className="font-JakartaMedium text-xs text-white">
@@ -116,7 +229,10 @@ const Legal = () => {
             </View>
             <Switch
               value={analyticsConsent}
-              onValueChange={setAnalyticsConsent}
+              onValueChange={(value) => {
+                setAnalyticsConsent(value);
+                updateConsent({ analytics_consent: value });
+              }}
               {...a11ySwitch("Analytics consent", analyticsConsent)}
             />
           </View>
@@ -132,7 +248,10 @@ const Legal = () => {
             </View>
             <Switch
               value={marketingConsent}
-              onValueChange={setMarketingConsent}
+              onValueChange={(value) => {
+                setMarketingConsent(value);
+                updateConsent({ marketing_consent: value });
+              }}
               {...a11ySwitch("Marketing consent", marketingConsent)}
             />
           </View>
@@ -140,24 +259,34 @@ const Legal = () => {
 
         <View className="mb-8 mt-4 rounded-2xl border border-slate-100 bg-white p-4 dark:border-dark-border dark:bg-dark-card">
           <TouchableOpacity
-            onPress={() => Alert.alert("Coming Soon", "Data download feature coming soon!")}
+            onPress={exportData}
+            disabled={exporting}
             className="flex-row items-center justify-between rounded-xl border border-blue-100 bg-blue-50 px-4 py-3 dark:border-blue-700/30 dark:bg-blue-900/20"
-            {...a11yButton("Download my data archive")}
+            {...a11yButton("Export my data", undefined, exporting)}
           >
             <Text className="font-JakartaMedium text-blue-700 dark:text-blue-400">
-              Download my data archive
+              {exporting ? "Preparing your data..." : "Export my data"}
             </Text>
-            <Ionicons name="download-outline" size={18} color="#1d4ed8" />
+            {exporting ? (
+              <ActivityIndicator size="small" color="#1d4ed8" />
+            ) : (
+              <Ionicons name="download-outline" size={18} color="#1d4ed8" />
+            )}
           </TouchableOpacity>
           <TouchableOpacity
-            onPress={() => Alert.alert("Coming Soon", "Account deletion feature coming soon!")}
+            onPress={deleteData}
+            disabled={deleting}
             className="mt-3 flex-row items-center justify-between rounded-xl border border-red-100 bg-red-50 px-4 py-3 dark:border-red-700/30 dark:bg-red-900/20"
-            {...a11yButton("Request account deletion")}
+            {...a11yButton("Delete my data", undefined, deleting)}
           >
             <Text className="font-JakartaMedium text-red-700 dark:text-red-400">
-              Request account deletion
+              {deleting ? "Deleting..." : "Delete my data"}
             </Text>
-            <Ionicons name="trash-outline" size={18} color="#b91c1c" />
+            {deleting ? (
+              <ActivityIndicator size="small" color="#b91c1c" />
+            ) : (
+              <Ionicons name="trash-outline" size={18} color="#b91c1c" />
+            )}
           </TouchableOpacity>
         </View>
       </ScrollView>

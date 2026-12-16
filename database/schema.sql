@@ -85,6 +85,22 @@ CREATE INDEX IF NOT EXISTS idx_rides_driver_id ON rides(driver_id);
 CREATE INDEX IF NOT EXISTS idx_rides_created_at ON rides(created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_rides_status ON rides(ride_status);
 
+-- Applied promo code (added later; ALTER keeps existing databases up to date)
+ALTER TABLE rides ADD COLUMN IF NOT EXISTS promo_code TEXT;
+
+-- Rides are dispatched unassigned, so driver_id must be nullable.
+ALTER TABLE rides ALTER COLUMN driver_id DROP NOT NULL;
+
+-- Drivers who declined or canceled this request are not offered it again.
+ALTER TABLE rides ADD COLUMN IF NOT EXISTS excluded_driver_ids INTEGER[] DEFAULT '{}';
+
+-- Add the "arrived" pickup state to the ride status constraint.
+DO $$ BEGIN
+  ALTER TABLE rides DROP CONSTRAINT IF EXISTS rides_ride_status_check;
+  ALTER TABLE rides ADD CONSTRAINT rides_ride_status_check
+    CHECK (ride_status IN ('requested', 'accepted', 'arrived', 'in_progress', 'completed', 'canceled'));
+END $$;
+
 -- Conversations between users and drivers/support
 CREATE TABLE IF NOT EXISTS conversations (
   id SERIAL PRIMARY KEY,
@@ -231,6 +247,18 @@ CREATE TABLE IF NOT EXISTS notifications (
 CREATE INDEX IF NOT EXISTS idx_notifications_user_id ON notifications(user_id);
 CREATE INDEX IF NOT EXISTS idx_notifications_unread ON notifications(user_id, is_read);
 
+-- Expo push tokens per user/device
+CREATE TABLE IF NOT EXISTS push_tokens (
+  id SERIAL PRIMARY KEY,
+  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  token TEXT NOT NULL UNIQUE,
+  platform TEXT DEFAULT 'unknown',
+  created_at TIMESTAMP DEFAULT NOW(),
+  updated_at TIMESTAMP DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_push_tokens_user_id ON push_tokens(user_id);
+
 -- Legal consent records
 CREATE TABLE IF NOT EXISTS legal_consents (
   id SERIAL PRIMARY KEY,
@@ -300,5 +328,8 @@ DO $$ BEGIN
   END IF;
   IF NOT EXISTS (SELECT 1 FROM pg_trigger WHERE tgname = 'trg_legal_consents_updated') THEN
     CREATE TRIGGER trg_legal_consents_updated BEFORE UPDATE ON legal_consents FOR EACH ROW EXECUTE FUNCTION update_updated_at();
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM pg_trigger WHERE tgname = 'trg_push_tokens_updated') THEN
+    CREATE TRIGGER trg_push_tokens_updated BEFORE UPDATE ON push_tokens FOR EACH ROW EXECUTE FUNCTION update_updated_at();
   END IF;
 END $$;

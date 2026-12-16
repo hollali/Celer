@@ -10,17 +10,19 @@ import {
 import { SafeAreaView } from "react-native-safe-area-context";
 import { Ionicons } from "@expo/vector-icons";
 import { useAuth } from "@clerk/clerk-expo";
+import { router } from "expo-router";
 import { useTheme } from "@/lib/ThemeContext";
 import { useFetch, fetchAPI } from "@/lib/fetch";
 import { a11y, a11yButton, a11yHeader } from "@/lib/accessibility";
 
 interface Notification {
-  id: string;
+  id: number;
   type: "ride" | "promo" | "safety" | "support" | "general";
   title: string;
   body: string;
-  read: boolean;
-  createdAt: string;
+  is_read: boolean;
+  created_at: string;
+  data?: Record<string, unknown>;
 }
 
 const NOTIFICATION_ICONS: Record<
@@ -62,7 +64,7 @@ function groupNotifications(notifications: Notification[]) {
     Earlier: [],
   };
   for (const n of notifications) {
-    groups[getDateGroup(n.createdAt)].push(n);
+    groups[getDateGroup(n.created_at)].push(n);
   }
   return Object.entries(groups).filter(([, items]) => items.length > 0);
 }
@@ -87,19 +89,19 @@ const NotificationsScreen = () => {
   }, [refetch]);
 
   const markAsRead = useCallback(
-    async (id: string) => {
+    async (id: number) => {
       try {
         const token = await getToken();
         await fetchAPI(
           "/(api)/notifications",
           {
             method: "PATCH",
-            body: JSON.stringify({ id }),
+            body: JSON.stringify({ notification_id: id }),
           },
           token,
         );
         refetch();
-      } catch (e) {
+      } catch {
         // silently fail
       }
     },
@@ -113,12 +115,12 @@ const NotificationsScreen = () => {
         "/(api)/notifications",
         {
           method: "PATCH",
-          body: JSON.stringify({ markAll: true }),
+          body: JSON.stringify({ mark_all_read: true }),
         },
         token,
       );
       refetch();
-    } catch (e) {
+    } catch {
       // silently fail
     }
   }, [getToken, refetch]);
@@ -126,7 +128,7 @@ const NotificationsScreen = () => {
   const grouped = useMemo(() => groupNotifications(notifications ?? []), [notifications]);
 
   const unreadCount = useMemo(
-    () => (notifications ?? []).filter((n) => !n.read).length,
+    () => (notifications ?? []).filter((n) => !n.is_read).length,
     [notifications],
   );
 
@@ -137,12 +139,18 @@ const NotificationsScreen = () => {
 
   const renderItem = ({ item }: { item: Notification }) => (
     <TouchableOpacity
-      onPress={() => !item.read && markAsRead(item.id)}
+      onPress={() => {
+        if (!item.is_read) markAsRead(item.id);
+        const rideId = item.data?.ride_id;
+        if (typeof rideId === "number" || typeof rideId === "string") {
+          router.push(`/(root)/track-ride?ride_id=${rideId}`);
+        }
+      }}
       activeOpacity={0.7}
-      className={`flex-row items-start px-5 py-4 ${item.read ? "opacity-60" : ""}`}
+      className={`flex-row items-start px-5 py-4 ${item.is_read ? "opacity-60" : ""}`}
       {...a11yButton(
         `${item.title}: ${item.body}`,
-        item.read ? "Already read" : "Tap to mark as read",
+        item.is_read ? "Already read" : "Tap to mark as read",
       )}
     >
       <View
@@ -161,7 +169,7 @@ const NotificationsScreen = () => {
         <View className="flex-row items-center justify-between">
           <Text
             className={`flex-1 font-JakartaSemiBold text-base ${
-              item.read
+              item.is_read
                 ? "text-gray-500 dark:text-dark-text-secondary"
                 : "text-gray-900 dark:text-dark-text"
             }`}
@@ -169,7 +177,7 @@ const NotificationsScreen = () => {
           >
             {item.title}
           </Text>
-          {!item.read && <View className="ml-2 h-2 w-2 rounded-full bg-blue-500" />}
+          {!item.is_read && <View className="ml-2 h-2 w-2 rounded-full bg-blue-500" />}
         </View>
         <Text
           className="mt-1 font-Jakarta text-sm text-gray-500 dark:text-dark-text-secondary"
@@ -178,7 +186,7 @@ const NotificationsScreen = () => {
           {item.body}
         </Text>
         <Text className="mt-1.5 font-Jakarta text-xs text-gray-400 dark:text-dark-text-tertiary">
-          {new Date(item.createdAt).toLocaleDateString("en-US", {
+          {new Date(item.created_at).toLocaleDateString("en-US", {
             month: "short",
             day: "numeric",
             hour: "numeric",
@@ -187,15 +195,6 @@ const NotificationsScreen = () => {
         </Text>
       </View>
     </TouchableOpacity>
-  );
-
-  const renderSectionHeader = ({ section: [title] }: { section: [string, Notification[]] }) => (
-    <Text
-      className="px-5 pb-2 pt-5 font-JakartaBold text-xs uppercase tracking-widest text-slate-400 dark:text-dark-text-secondary"
-      {...a11yHeader(title)}
-    >
-      {title}
-    </Text>
   );
 
   const sections = grouped.map(([title, items]) => ({
@@ -231,7 +230,7 @@ const NotificationsScreen = () => {
       {/* Header */}
       <View className="flex-row items-center justify-between px-5 pb-2 pt-4">
         <TouchableOpacity
-          onPress={() => {}}
+          onPress={() => router.back()}
           className="h-9 w-9 items-center justify-center rounded-full bg-slate-100 dark:bg-dark-card"
           accessibilityLabel="Back"
         >
@@ -309,7 +308,7 @@ const NotificationsScreen = () => {
           data={flatData}
           renderItem={renderFlatItem}
           keyExtractor={(item, index) =>
-            typeof item === "string" ? `section-${item}` : item.id || `notif-${index}`
+            typeof item === "string" ? `section-${item}` : `notif-${item.id ?? index}`
           }
           showsVerticalScrollIndicator={false}
           contentContainerStyle={{ paddingBottom: 48 }}

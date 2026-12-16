@@ -4,6 +4,45 @@ import { MAX_MESSAGE_LENGTH, RATE_LIMIT_MAX, RATE_LIMIT_WINDOW_MS } from "@/cons
 
 const VALID_SENDER_TYPES = ["user", "driver", "support", "safety", "promo"] as const;
 
+/**
+ * A conversation is accessible to its owner (the rider) and to the driver
+ * it is assigned to. The driver is identified by their driver email.
+ */
+async function getConversationAccess(
+  conversationId: number,
+  user: { dbUserId: number; email: string },
+): Promise<{
+  senderType: "user" | "driver";
+  isRider: boolean;
+  senderName?: string;
+} | null> {
+  const rows = await sql`
+    SELECT id, user_id, driver_id FROM conversations WHERE id = ${conversationId} LIMIT 1
+  `;
+  const conversation = rows[0];
+  if (!conversation) return null;
+
+  if (conversation.user_id === user.dbUserId) {
+    return { senderType: "user", isRider: true };
+  }
+
+  if (conversation.driver_id) {
+    const driverRows = await sql`
+      SELECT id, first_name, last_name FROM drivers WHERE email = ${user.email} LIMIT 1
+    `;
+    const driver = driverRows[0];
+    if (driver && driver.id === conversation.driver_id) {
+      return {
+        senderType: "driver",
+        isRider: false,
+        senderName: `${driver.first_name} ${driver.last_name}`,
+      };
+    }
+  }
+
+  return null;
+}
+
 export async function GET(request: Request) {
   try {
     const user = await authenticateRequest(request);
@@ -23,10 +62,11 @@ export async function GET(request: Request) {
       return Response.json({ error: "Invalid conversation_id" }, { status: 400 });
     }
 
-    const ownership = await sql`
-      SELECT id FROM conversations WHERE id = ${convId} AND user_id = ${user.dbUserId} LIMIT 1
-    `;
-    if (ownership.length === 0) {
+    const access = await getConversationAccess(convId, {
+      dbUserId: user.dbUserId,
+      email: user.email,
+    });
+    if (!access) {
       return Response.json({ error: "Conversation not found" }, { status: 404 });
     }
 
@@ -49,9 +89,13 @@ export async function GET(request: Request) {
       `;
     }
 
-    await sql`
-      UPDATE conversations SET user_unread = 0 WHERE id = ${convId} AND user_id = ${user.dbUserId}
-    `;
+    // Only the rider's unread counter is cleared by reading.
+    if (access.isRider) {
+      await sql`
+        UPDATE conversations SET user_unread = 0
+        WHERE id = ${convId} AND user_id = ${user.dbUserId}
+      `;
+    }
 
     return Response.json({ data: messages.reverse() }, { status: 200 });
   } catch (err) {
@@ -91,10 +135,11 @@ export async function POST(request: Request) {
       return Response.json({ error: "Invalid conversation_id" }, { status: 400 });
     }
 
-    const ownership = await sql`
-      SELECT id FROM conversations WHERE id = ${convId} AND user_id = ${user.dbUserId} LIMIT 1
-    `;
-    if (ownership.length === 0) {
+    const access = await getConversationAccess(convId, {
+      dbUserId: user.dbUserId,
+      email: user.email,
+    });
+    if (!access) {
       return Response.json({ error: "Conversation not found" }, { status: 404 });
     }
 
@@ -112,20 +157,26 @@ export async function POST(request: Request) {
       VALUES (${user.dbUserId}, 'message', NOW(), 1)
     `;
 
-    const userName = await sql`
-      SELECT name FROM users WHERE id = ${user.dbUserId} LIMIT 1
-    `;
-    const senderName = userName[0]?.name || "User";
+    let senderName = access.senderName;
+    if (!senderName) {
+      const userName = await sql`
+        SELECT name FROM users WHERE id = ${user.dbUserId} LIMIT 1
+      `;
+      senderName = userName[0]?.name || "User";
+    }
 
     const result = await sql`
       INSERT INTO messages (conversation_id, sender_type, sender_name, text)
-      VALUES (${convId}, 'user', ${senderName}, ${trimmedText})
+      VALUES (${convId}, ${access.senderType}, ${senderName}, ${trimmedText})
       RETURNING *
     `;
 
     await sql`
       UPDATE conversations
-      SET last_message = ${trimmedText}, last_message_at = NOW(), user_unread = 0
+      SET last_message = ${trimmedText},
+          last_message_at = NOW(),
+          user_unread = CASE WHEN ${access.senderType} = 'driver'
+            THEN user_unread + 1 ELSE 0 END
       WHERE id = ${convId}
     `;
 

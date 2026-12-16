@@ -1,5 +1,6 @@
 import { useUser, useAuth } from "@clerk/clerk-expo";
 import { router } from "expo-router";
+import * as Location from "expo-location";
 import React, { useCallback, useEffect, useState } from "react";
 import {
   ActivityIndicator,
@@ -17,6 +18,7 @@ import CustomButton from "@/components/customButton";
 import { GlassView } from "@/components/GlassView";
 import { CURRENCY_SYMBOL } from "@/constants";
 import { fetchAPI } from "@/lib/fetch";
+import { getDistanceKm } from "@/lib/map";
 import { useTheme } from "@/lib/ThemeContext";
 import { useLocationStore } from "@/store";
 import { a11y, a11yButton, a11yHeader } from "@/lib/accessibility";
@@ -25,6 +27,8 @@ interface RideRequest {
   ride_id: number;
   origin_address: string;
   destination_address: string;
+  origin_latitude: number;
+  origin_longitude: number;
   fare_price: number;
   ride_time: number;
   ride_status: string;
@@ -43,6 +47,8 @@ const DriverHome = () => {
   const [rideRequests, setRideRequests] = useState<RideRequest[]>([]);
   const [isAvailable, setIsAvailable] = useState(true);
   const [acceptingId, setAcceptingId] = useState<number | null>(null);
+  const [declinedIds, setDeclinedIds] = useState<number[]>([]);
+  const [loadError, setLoadError] = useState<string | null>(null);
 
   const fetchRideRequests = useCallback(async () => {
     try {
@@ -52,6 +58,9 @@ const DriverHome = () => {
         params.set("lat", String(userLatitude));
         params.set("lng", String(userLongitude));
       }
+      if (declinedIds.length > 0) {
+        params.set("exclude", declinedIds.join(","));
+      }
       const query = params.toString();
       const data = await fetchAPI(
         `/(api)/driver-ride?action=pending${query ? `&${query}` : ""}`,
@@ -59,17 +68,76 @@ const DriverHome = () => {
         token,
       );
       setRideRequests(data?.data || []);
-    } catch {
-      // silent
+      setLoadError(null);
+    } catch (e) {
+      setLoadError((e as Error).message || "Could not load ride requests.");
     } finally {
       setLoading(false);
       setRefreshing(false);
     }
-  }, [getToken, userLatitude, userLongitude]);
+  }, [getToken, userLatitude, userLongitude, declinedIds]);
 
+  // Poll so new requests appear without a manual pull-to-refresh.
   useEffect(() => {
-    if (isLoaded) fetchRideRequests();
+    if (!isLoaded) return;
+    fetchRideRequests();
+    const timer = setInterval(fetchRideRequests, 15000);
+    return () => clearInterval(timer);
   }, [isLoaded, fetchRideRequests]);
+
+  // While online, share the driver's location so riders can match by distance.
+  useEffect(() => {
+    if (!isLoaded || !isAvailable) return;
+    let canceled = false;
+
+    const pushLocation = async () => {
+      try {
+        const { status } = await Location.requestForegroundPermissionsAsync();
+        if (status !== "granted" || canceled) return;
+        const position = await Location.getCurrentPositionAsync({});
+        if (canceled) return;
+        const token = await getToken();
+        await fetchAPI(
+          "/(api)/driver-ride",
+          {
+            method: "POST",
+            body: JSON.stringify({
+              action: "update_location",
+              latitude: position.coords.latitude,
+              longitude: position.coords.longitude,
+            }),
+          },
+          token,
+        );
+      } catch {
+        // Location is best-effort.
+      }
+    };
+
+    pushLocation();
+    const timer = setInterval(pushLocation, 60000);
+    return () => {
+      canceled = true;
+      clearInterval(timer);
+    };
+  }, [isLoaded, isAvailable, getToken]);
+
+  // Sync availability with the server instead of assuming "online".
+  useEffect(() => {
+    if (!isLoaded) return;
+    const fetchProfile = async () => {
+      try {
+        const token = await getToken();
+        const data = await fetchAPI("/(api)/driver-ride?action=profile", undefined, token);
+        if (typeof data?.data?.is_available === "boolean") {
+          setIsAvailable(data.data.is_available);
+        }
+      } catch {
+        // keep default
+      }
+    };
+    fetchProfile();
+  }, [isLoaded, getToken]);
 
   const handleRefresh = useCallback(() => {
     setRefreshing(true);
@@ -100,6 +168,9 @@ const DriverHome = () => {
   };
 
   const handleDeclineRide = async (rideId: number) => {
+    // Hide immediately, and keep it hidden from polling for this session.
+    setDeclinedIds((ids) => (ids.includes(rideId) ? ids : [...ids, rideId]));
+    setRideRequests((rides) => rides.filter((ride) => ride.ride_id !== rideId));
     try {
       const token = await getToken();
       await fetchAPI(
@@ -110,16 +181,15 @@ const DriverHome = () => {
         },
         token,
       );
-      fetchRideRequests();
     } catch {
-      // silent
+      // The local hide still applies.
     }
   };
 
   const toggleAvailability = async () => {
     try {
       const token = await getToken();
-      await fetchAPI(
+      const result = await fetchAPI(
         "/(api)/driver-ride",
         {
           method: "POST",
@@ -127,7 +197,7 @@ const DriverHome = () => {
         },
         token,
       );
-      setIsAvailable(!isAvailable);
+      setIsAvailable(result?.data?.is_available ?? !isAvailable);
     } catch {
       Alert.alert("Error", "Failed to update availability.");
     }
@@ -183,6 +253,17 @@ const DriverHome = () => {
           </TouchableOpacity>
         </View>
 
+        {loadError && !loading && (
+          <View className="mx-5 mb-3 rounded-xl bg-red-50 p-3 dark:bg-red-900/20">
+            <Text className="text-center font-JakartaMedium text-xs text-red-600 dark:text-red-400">
+              {loadError}
+            </Text>
+            <TouchableOpacity onPress={fetchRideRequests} className="mt-1">
+              <Text className="text-center font-JakartaBold text-xs text-primary-500">Retry</Text>
+            </TouchableOpacity>
+          </View>
+        )}
+
         {loading ? (
           <View className="items-center py-20">
             <ActivityIndicator size="large" color="#0286FF" />
@@ -192,12 +273,18 @@ const DriverHome = () => {
           </View>
         ) : rideRequests.length === 0 ? (
           <View className="items-center px-5 py-20">
-            <Ionicons name="car-outline" size={64} color="#94a3b8" />
+            <Ionicons
+              name={isAvailable ? "car-outline" : "pause-circle-outline"}
+              size={64}
+              color="#94a3b8"
+            />
             <Text className="mt-4 font-JakartaBold text-lg text-secondary-900 dark:text-dark-text">
-              No ride requests
+              {isAvailable ? "No ride requests" : "You're offline"}
             </Text>
             <Text className="mt-1 text-center font-JakartaMedium text-sm text-general-200 dark:text-dark-text-secondary">
-              When riders request rides nearby, they'll appear here.
+              {isAvailable
+                ? "When riders request rides nearby, they'll appear here."
+                : "Go online to start receiving ride requests."}
             </Text>
           </View>
         ) : (
@@ -256,7 +343,14 @@ const DriverHome = () => {
                     ~{ride.ride_time} min ride
                   </Text>
                   <Text className="font-JakartaMedium text-xs text-general-200 dark:text-dark-text-secondary">
-                    {formatRideTime(ride.created_at)}
+                    {userLatitude && userLongitude && ride.origin_latitude && ride.origin_longitude
+                      ? `${getDistanceKm(
+                          userLatitude,
+                          userLongitude,
+                          ride.origin_latitude,
+                          ride.origin_longitude,
+                        ).toFixed(1)} km from you`
+                      : `~${ride.ride_time} min ride`}
                   </Text>
                 </View>
 

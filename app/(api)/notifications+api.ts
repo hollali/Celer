@@ -77,7 +77,7 @@ export async function POST(request: Request) {
 
     const result = await sql`
       INSERT INTO notifications (user_id, title, body, type, data)
-      VALUES (${user.dbUserId}, ${title}, ${notifBody}, ${type || "general"}, ${JSON.stringify(data || {})})
+      VALUES (${user.dbUserId}, ${title}, ${notifBody}, ${type || "general"}, ${JSON.stringify(data || {})}::jsonb)
       RETURNING *
     `;
 

@@ -90,10 +90,10 @@ export async function POST(request: Request) {
     const existing = await sql`
       SELECT id FROM conversations
       WHERE user_id = ${user.dbUserId}
-        AND (${is_support || false} = FALSE OR is_support = TRUE)
-        AND (${is_safety || false} = FALSE OR is_safety = TRUE)
-        AND (${is_promo || false} = FALSE OR is_promo = TRUE)
-        AND (${driver_id || null}::int IS NULL OR driver_id = ${driver_id || null})
+        AND is_support = ${Boolean(is_support)}
+        AND is_safety = ${Boolean(is_safety)}
+        AND is_promo = ${Boolean(is_promo)}
+        AND driver_id IS NOT DISTINCT FROM ${driver_id ? Number(driver_id) : null}
       LIMIT 1
     `;
 

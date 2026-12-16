@@ -7,6 +7,8 @@ import { Alert, Image, ScrollView, Text, TouchableOpacity, View } from "react-na
 import { SafeAreaView } from "react-native-safe-area-context";
 import { useTheme } from "@/lib/ThemeContext";
 import { a11y, a11yButton, a11yImage, a11yHeader } from "@/lib/accessibility";
+import { useFetch } from "@/lib/fetch";
+import { Notification as AppNotification, UserProfile } from "@/types/type";
 
 // Reusable Components
 
@@ -188,16 +190,19 @@ const MenuSection = ({
   isDark,
   useLiquidGlass,
   themeMode,
+  unreadCount,
 }: {
   isDark: boolean;
   useLiquidGlass: boolean;
   themeMode: string;
+  unreadCount: number;
 }) => {
   const menuItems = (
     <>
       <MenuRow
         icon="notifications-outline"
         label="Notifications"
+        badge={unreadCount > 0 ? String(unreadCount) : undefined}
         accessibilityHint="View your notifications"
         onPress={() => router.push("/notifications")}
         isDark={isDark}
@@ -223,7 +228,6 @@ const MenuSection = ({
       <MenuRow
         icon="pricetags-outline"
         label="Promotions"
-        badge="2 NEW"
         accessibilityHint="View available promotions and offers"
         onPress={() => router.push("/promotions")}
         isDark={isDark}
@@ -269,8 +273,16 @@ const MenuSection = ({
 // Main Component
 const Profile = () => {
   const { user } = useUser();
-  const { signOut } = useAuth();
+  const { getToken, isLoaded, signOut } = useAuth();
   const { isDark, themeMode, useLiquidGlass } = useTheme();
+
+  const { data: profile } = useFetch<UserProfile>("/(api)/user", getToken, isLoaded);
+  const { data: unreadNotifications } = useFetch<AppNotification[]>(
+    "/(api)/notifications?unread=true",
+    getToken,
+    isLoaded,
+  );
+  const unreadCount = unreadNotifications?.length ?? 0;
 
   const fullName = user?.fullName || "Celer Rider";
   const email = user?.primaryEmailAddress?.emailAddress || "No email available";
@@ -283,9 +295,9 @@ const Profile = () => {
       })
     : "Unknown";
 
-  const rating = "—";
-  const totalTrips = "—";
-  const loyaltyTier = "—";
+  const rating = profile ? Number(profile.rating).toFixed(1) : "5.0";
+  const totalTrips = String(profile?.total_trips ?? 0);
+  const loyaltyTier = profile?.loyalty_tier ?? "Bronze";
 
   const handleSignOut = () => {
     Alert.alert("Log Out", "Are you sure you want to log out?", [
@@ -310,13 +322,7 @@ const Profile = () => {
         >
           {/* Top bar  */}
           <View className="flex-row items-center justify-between px-5 pb-2 pt-4">
-            <TouchableOpacity
-              onPress={() => router.back()}
-              className="h-9 w-9 items-center justify-center rounded-full bg-slate-100 dark:bg-dark-card"
-              {...a11yButton("Go back", "Return to previous screen")}
-            >
-              <Ionicons name="chevron-back" size={20} color={isDark ? "#F5F5F7" : "#0F172A"} />
-            </TouchableOpacity>
+            <View className="h-9 w-9" />
             <Text
               className="font-JakartaBold text-lg text-slate-900 dark:text-dark-text"
               {...a11yHeader("Account")}
@@ -434,7 +440,12 @@ const Profile = () => {
           </View>
 
           {/* Menu rows */}
-          <MenuSection isDark={isDark} useLiquidGlass={useLiquidGlass} themeMode={themeMode} />
+          <MenuSection
+            isDark={isDark}
+            useLiquidGlass={useLiquidGlass}
+            themeMode={themeMode}
+            unreadCount={unreadCount}
+          />
 
           {/* Log Out button */}
           <View className="mx-5 mt-6">

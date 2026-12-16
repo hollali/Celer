@@ -7,12 +7,12 @@
     "icon": "./assets/images/celer-favicon.png",
     "scheme": "celer",
     "userInterfaceStyle": "automatic",
-    "newArchEnabled": true,
     "ios": {
       "supportsTablet": true,
       "bundleIdentifier": "com.celer.app",
       "infoPlist": {
-        "NSLocationWhenInUseUsageDescription": "Celer needs your location to find nearby drivers"
+        "NSLocationWhenInUseUsageDescription": "Celer needs your location to find nearby drivers",
+        "UIBackgroundModes": ["location", "remote-notification"]
       }
     },
     "android": {
@@ -20,8 +20,15 @@
         "foregroundImage": "./assets/images/adaptive-icon.png",
         "backgroundColor": "#ffffff"
       },
-      "edgeToEdgeEnabled": true,
-      "package": "com.celer.app"
+      "package": "com.celer.app",
+      "permissions": [
+        "ACCESS_COARSE_LOCATION",
+        "ACCESS_FINE_LOCATION",
+        "ACCESS_BACKGROUND_LOCATION",
+        "FOREGROUND_SERVICE",
+        "FOREGROUND_SERVICE_LOCATION",
+        "POST_NOTIFICATIONS"
+      ]
     },
     "web": {
       "bundler": "metro",
@@ -34,8 +41,13 @@
         "expo-splash-screen",
         {
           "image": "./assets/images/celer-splash-screen.png",
+          "imageWidth": 180,
           "resizeMode": "contain",
-          "backgroundColor": "#2F80ED"
+          "backgroundColor": "#2F80ED",
+          "dark": {
+            "image": "./assets/images/celer-splash-screen.png",
+            "backgroundColor": "#0C0C0E"
+          }
         }
       ],
       "expo-secure-store",
@@ -45,7 +57,10 @@
         {
           "locationAlwaysAndWhenInUsePermission": "Allow Celer to use your location.",
           "locationAlwaysPermission": "Allow Celer to use your location even when the app is in the background.",
-          "locationWhenInUsePermission": "Allow Celer to use your location while the app is in use."
+          "locationWhenInUsePermission": "Allow Celer to use your location while the app is in use.",
+          "isIosBackgroundLocationEnabled": true,
+          "isAndroidBackgroundLocationEnabled": true,
+          "isAndroidForegroundServiceEnabled": true
         }
       ],
       [

@@ -2,11 +2,24 @@ import { Ionicons } from "@expo/vector-icons";
 import { BlurView } from "expo-blur";
 import { router } from "expo-router";
 import React, { useMemo, useState } from "react";
-import { Alert, Platform, ScrollView, Text, TextInput, TouchableOpacity, View } from "react-native";
+import {
+  ActivityIndicator,
+  Alert,
+  Platform,
+  ScrollView,
+  Text,
+  TextInput,
+  TouchableOpacity,
+  View,
+} from "react-native";
 import * as Linking from "expo-linking";
+import { useAuth } from "@clerk/clerk-expo";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { a11y, a11yButton, a11yHeader } from "@/lib/accessibility";
 import { useTheme } from "@/lib/ThemeContext";
+import { fetchAPI, useFetch } from "@/lib/fetch";
+import { formatDate } from "@/lib/utils";
+import { SupportTicket } from "@/types/type";
 
 const faqItems = [
   {
@@ -29,10 +42,75 @@ const faqItems = [
   },
 ];
 
+const PRIORITIES = ["low", "medium", "high"] as const;
+
 const Help = () => {
   const { isDark, useLiquidGlass } = useTheme();
+  const { getToken, isLoaded } = useAuth();
   const [query, setQuery] = useState("");
   const [openFaqId, setOpenFaqId] = useState<string | null>(faqItems[0].id);
+
+  const { data: tickets, refetch: refetchTickets } = useFetch<SupportTicket[]>(
+    "/(api)/support-tickets",
+    getToken,
+    isLoaded,
+  );
+
+  const [ticketOpen, setTicketOpen] = useState(false);
+  const [subject, setSubject] = useState("");
+  const [message, setMessage] = useState("");
+  const [priority, setPriority] = useState<(typeof PRIORITIES)[number]>("medium");
+  const [submitting, setSubmitting] = useState(false);
+  const [openingChat, setOpeningChat] = useState(false);
+
+  const startSupportChat = async () => {
+    if (openingChat) return;
+    setOpeningChat(true);
+    try {
+      const token = await getToken();
+      const result = await fetchAPI(
+        "/(api)/chat",
+        { method: "POST", body: JSON.stringify({ is_support: true }) },
+        token,
+      );
+      const conversationId = result?.data?.id;
+      if (conversationId) router.push(`/(root)/messages/${conversationId}`);
+      else Alert.alert("Error", "Could not open support chat.");
+    } catch (e) {
+      Alert.alert("Error", (e as Error).message || "Could not open support chat.");
+    } finally {
+      setOpeningChat(false);
+    }
+  };
+
+  const submitTicket = async () => {
+    if (!subject.trim() || !message.trim()) {
+      Alert.alert("Missing details", "Add a subject and describe the issue.");
+      return;
+    }
+    setSubmitting(true);
+    try {
+      const token = await getToken();
+      await fetchAPI(
+        "/(api)/support-tickets",
+        {
+          method: "POST",
+          body: JSON.stringify({ subject, message, priority }),
+        },
+        token,
+      );
+      setSubject("");
+      setMessage("");
+      setPriority("medium");
+      setTicketOpen(false);
+      await refetchTickets();
+      Alert.alert("Ticket created", "Our support team will get back to you soon.");
+    } catch (e) {
+      Alert.alert("Error", (e as Error).message || "Could not create the ticket.");
+    } finally {
+      setSubmitting(false);
+    }
+  };
 
   const filteredFaq = useMemo(() => {
     const text = query.trim().toLowerCase();
@@ -92,16 +170,15 @@ const Help = () => {
           <View className="mt-4 flex-row gap-2">
             <TouchableOpacity
               className="flex-1 flex-row items-center justify-center rounded-xl bg-white/20 px-3 py-3"
-              onPress={() =>
-                Alert.alert(
-                  "Live Chat",
-                  "Live chat support coming soon. For now, call us or check the FAQs.",
-                  [{ text: "OK" }],
-                )
-              }
-              {...a11yButton("Live chat with support")}
+              onPress={startSupportChat}
+              disabled={openingChat}
+              {...a11yButton("Live chat with support", undefined, openingChat)}
             >
-              <Ionicons name="chatbox-ellipses-outline" size={16} color="white" />
+              {openingChat ? (
+                <ActivityIndicator size="small" color="white" />
+              ) : (
+                <Ionicons name="chatbox-ellipses-outline" size={16} color="white" />
+              )}
               <Text className="ml-2 font-JakartaMedium text-white">Live Chat</Text>
             </TouchableOpacity>
             <TouchableOpacity
@@ -171,18 +248,125 @@ const Help = () => {
 
         <View className="mb-8 mt-4 rounded-2xl border border-slate-100 bg-white p-4 dark:border-dark-border dark:bg-dark-card">
           <Text className="font-JakartaMedium text-slate-900 dark:text-dark-text">
-            Recent Support Tickets
+            Support Tickets
           </Text>
-          <Text className="mt-2 text-xs text-slate-500 dark:text-dark-text-secondary">
-            No recent support tickets.
-          </Text>
-          <TouchableOpacity
-            onPress={() => Alert.alert("Coming Soon", "Support tickets coming soon!")}
-            className="mt-4 items-center rounded-full bg-slate-900 py-3 dark:bg-primary-500"
-            {...a11yButton("Create new support ticket")}
-          >
-            <Text className="font-JakartaBold text-white">Create New Ticket</Text>
-          </TouchableOpacity>
+
+          {tickets && tickets.length > 0 ? (
+            tickets.slice(0, 3).map((ticket) => (
+              <View
+                key={ticket.id}
+                className="mt-3 flex-row items-center justify-between border-b border-slate-100 pb-3 dark:border-dark-border"
+              >
+                <View className="mr-3 flex-1">
+                  <Text
+                    className="font-JakartaSemiBold text-sm text-slate-900 dark:text-dark-text"
+                    numberOfLines={1}
+                  >
+                    {ticket.subject}
+                  </Text>
+                  <Text className="mt-0.5 text-xs text-slate-500 dark:text-dark-text-secondary">
+                    {formatDate(ticket.created_at)} · {ticket.priority}
+                  </Text>
+                </View>
+                <Text
+                  className={`rounded-full px-2 py-1 font-JakartaBold text-[10px] uppercase ${
+                    ticket.status === "resolved" || ticket.status === "closed"
+                      ? "bg-emerald-100 text-emerald-700"
+                      : ticket.status === "in_progress"
+                        ? "bg-blue-100 text-blue-700"
+                        : "bg-amber-100 text-amber-700"
+                  }`}
+                >
+                  {ticket.status.replace("_", " ")}
+                </Text>
+              </View>
+            ))
+          ) : (
+            <Text className="mt-2 text-xs text-slate-500 dark:text-dark-text-secondary">
+              No recent support tickets.
+            </Text>
+          )}
+
+          {ticketOpen && (
+            <View className="mt-4 rounded-xl bg-slate-50 p-3 dark:bg-dark-bg">
+              <TextInput
+                value={subject}
+                onChangeText={setSubject}
+                placeholder="Subject"
+                placeholderTextColor="#8E8E93"
+                maxLength={200}
+                className="rounded-lg border border-slate-200 bg-white px-3 py-2.5 text-sm text-slate-900 dark:border-dark-border dark:bg-dark-card dark:text-dark-text"
+                accessibilityLabel="Ticket subject"
+              />
+              <TextInput
+                value={message}
+                onChangeText={setMessage}
+                placeholder="Describe the issue..."
+                placeholderTextColor="#8E8E93"
+                multiline
+                maxLength={5000}
+                textAlignVertical="top"
+                className="mt-2 min-h-[90px] rounded-lg border border-slate-200 bg-white px-3 py-2.5 text-sm text-slate-900 dark:border-dark-border dark:bg-dark-card dark:text-dark-text"
+                accessibilityLabel="Ticket message"
+              />
+              <View className="mt-2 flex-row gap-2">
+                {PRIORITIES.map((p) => (
+                  <TouchableOpacity
+                    key={p}
+                    onPress={() => setPriority(p)}
+                    className={`flex-1 items-center rounded-full border py-1.5 ${
+                      priority === p
+                        ? "border-primary-500 bg-primary-500"
+                        : "border-slate-200 bg-white dark:border-dark-border dark:bg-dark-card"
+                    }`}
+                    {...a11yButton(`Priority ${p}`, undefined, false, priority === p)}
+                  >
+                    <Text
+                      className={`font-JakartaMedium text-xs capitalize ${
+                        priority === p
+                          ? "text-white"
+                          : "text-slate-600 dark:text-dark-text-secondary"
+                      }`}
+                    >
+                      {p}
+                    </Text>
+                  </TouchableOpacity>
+                ))}
+              </View>
+              <View className="mt-3 flex-row gap-2">
+                <TouchableOpacity
+                  onPress={() => setTicketOpen(false)}
+                  className="flex-1 items-center rounded-full border border-slate-200 py-2.5 dark:border-dark-border"
+                  disabled={submitting}
+                >
+                  <Text className="font-JakartaMedium text-sm text-slate-600 dark:text-dark-text-secondary">
+                    Cancel
+                  </Text>
+                </TouchableOpacity>
+                <TouchableOpacity
+                  onPress={submitTicket}
+                  className="flex-1 items-center rounded-full bg-primary-500 py-2.5"
+                  disabled={submitting}
+                >
+                  {submitting ? (
+                    <ActivityIndicator size="small" color="white" />
+                  ) : (
+                    <Text className="font-JakartaBold text-sm text-white">Submit</Text>
+                  )}
+                </TouchableOpacity>
+              </View>
+            </View>
+          )}
+
+          {!ticketOpen && (
+            <TouchableOpacity
+              onPress={() => setTicketOpen(true)}
+              className="mt-4 items-center rounded-full bg-slate-900 py-3 dark:bg-primary-500"
+              {...a11yButton("Create new support ticket")}
+            >
+              <Text className="font-JakartaBold text-white">Create New Ticket</Text>
+            </TouchableOpacity>
+          )}
         </View>
       </ScrollView>
     </SafeAreaView>

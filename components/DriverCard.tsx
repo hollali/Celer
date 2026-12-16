@@ -2,7 +2,7 @@ import { BlurView } from "expo-blur";
 import React from "react";
 import { Image, Text, TouchableOpacity, View } from "react-native";
 
-import { icons, CURRENCY_SYMBOL } from "@/constants";
+import { icons } from "@/constants";
 import { formatTime } from "@/lib/utils";
 import { useTheme } from "@/lib/ThemeContext";
 import { DriverCardProps } from "@/types/type";

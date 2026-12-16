@@ -1,3 +1,4 @@
+import { useState } from "react";
 import {
   Image,
   Keyboard,
@@ -5,9 +6,11 @@ import {
   Platform,
   Text,
   TextInput,
+  TouchableOpacity,
   TouchableWithoutFeedback,
   View,
 } from "react-native";
+import { Ionicons } from "@expo/vector-icons";
 
 import { InputFieldProps } from "@/types/type";
 import { a11y } from "@/lib/accessibility";
@@ -23,6 +26,8 @@ const InputField = ({
   className,
   ...props
 }: InputFieldProps) => {
+  const [hidden, setHidden] = useState(true);
+
   return (
     <KeyboardAvoidingView behavior={Platform.OS === "ios" ? "padding" : "height"}>
       <TouchableWithoutFeedback
@@ -49,11 +54,25 @@ const InputField = ({
             )}
             <TextInput
               className={`flex-1 rounded-full p-4 font-JakartaSemiBold text-[15px] ${inputStyle} text-left text-black dark:text-dark-text`}
-              secureTextEntry={secureTextEntry}
+              secureTextEntry={secureTextEntry ? hidden : false}
               placeholderTextColor="#888"
               accessibilityLabel={label || props.placeholder || "Input field"}
               {...props}
             />
+            {secureTextEntry && (
+              <TouchableOpacity
+                onPress={() => setHidden((value) => !value)}
+                className="mr-4 h-8 w-8 items-center justify-center"
+                accessibilityLabel={hidden ? "Show password" : "Hide password"}
+                accessibilityRole="button"
+              >
+                <Ionicons
+                  name={hidden ? "eye-outline" : "eye-off-outline"}
+                  size={20}
+                  color="#888"
+                />
+              </TouchableOpacity>
+            )}
           </View>
         </View>
       </TouchableWithoutFeedback>

@@ -7,7 +7,7 @@ import * as Linking from "expo-linking";
 import { Link, router } from "expo-router";
 import React, { useRef, useState } from "react";
 import { Alert, Image, ScrollView, Text, View } from "react-native";
-import ReactNativeModal from "react-native-modal";
+import { AppModal } from "@/components/AppModal";
 import { a11yLink, a11yImage } from "@/lib/accessibility";
 import { fetchAPI } from "@/lib/fetch";
 
@@ -31,15 +31,18 @@ const SignUp = () => {
   });
 
   const fallbackTried = useRef(false);
+  const [loading, setLoading] = useState(false);
+  const [verifying, setVerifying] = useState(false);
 
   const onSignUpPress = async () => {
-    if (!isLoaded) return;
+    if (!isLoaded || loading) return;
 
     if (!form.email.trim() || !form.password.trim() || !form.name.trim()) {
       Alert.alert("Error", "Please fill in all fields.");
       return;
     }
 
+    setLoading(true);
     try {
       const signUpAttempt = await signUp.create({
         emailAddress: form.email,
@@ -75,6 +78,8 @@ const SignUp = () => {
       } else {
         Alert.alert("Error", "An error occurred during sign-up");
       }
+    } finally {
+      setLoading(false);
     }
   };
 
@@ -118,8 +123,14 @@ const SignUp = () => {
 
   // Handle submission of verification form
   const onVerifyPress = async () => {
-    if (!isLoaded) return;
+    if (!isLoaded || verifying) return;
 
+    if (!verification.code.trim()) {
+      setVerification({ ...verification, error: "Enter the code we emailed you." });
+      return;
+    }
+
+    setVerifying(true);
     try {
       // Use the code the user provided to attempt verification
       const signUpAttempt = await signUp.attemptEmailAddressVerification({
@@ -131,6 +142,7 @@ const SignUp = () => {
       if (signUpAttempt.status === "complete") {
         await setActive({ session: signUpAttempt.createdSessionId });
         setVerification({ ...verification, state: "success", code: "" });
+        setShowSuccessModal(true);
       } else {
         setVerification({
           ...verification,
@@ -139,15 +151,24 @@ const SignUp = () => {
         });
       }
     } catch (err) {
+      const message =
+        (err as { errors?: { longMessage?: string }[] })?.errors?.[0]?.longMessage ||
+        "Verification failed. Please try again.";
       setVerification({
         ...verification,
         state: "failed",
-        error: "Verification failed. Please try again.",
+        error: message,
       });
+    } finally {
+      setVerifying(false);
     }
   };
   return (
-    <ScrollView className="flex-1 bg-white dark:bg-dark-bg">
+    <ScrollView
+      className="flex-1 bg-white dark:bg-dark-bg"
+      keyboardShouldPersistTaps="handled"
+      contentContainerStyle={{ flexGrow: 1 }}
+    >
       <View className="flex-1 bg-white dark:bg-dark-bg">
         <View className="relative h-[250px] w-full">
           <Image
@@ -182,7 +203,15 @@ const SignUp = () => {
             value={form.password}
             onChangeText={(value) => setForm({ ...form, password: value })}
           />
-          <CustomButton title="Sign Up" onPress={onSignUpPress} className="mt-6 bg-primary-500" />
+          <CustomButton
+            title="Sign Up"
+            onPress={onSignUpPress}
+            loading={loading}
+            className="mt-6 bg-primary-500"
+          />
+          <Text className="mt-3 text-center font-Jakarta text-xs text-general-200 dark:text-dark-text-secondary">
+            By continuing you agree to our Terms of Service and Privacy Policy.
+          </Text>
           <OAuth />
           <Link
             href="/sign-in"
@@ -193,13 +222,10 @@ const SignUp = () => {
             <Text className="text-primary-500">Log In</Text>
           </Link>
         </View>
-        <ReactNativeModal
-          isVisible={verification.state === "pending"}
-          onModalHide={() => {
-            if (verification.state === "success") {
-              setShowSuccessModal(true);
-            }
-          }}
+        <AppModal
+          visible={verification.state === "pending"}
+          onClose={() => setVerification({ ...verification, state: "default" })}
+          variant="center"
         >
           <View className="min-h-[300px] rounded-2xl bg-white px-7 py-9 dark:bg-dark-card">
             <Text className="mb-2 font-JakartaExtraBold text-2xl text-black dark:text-dark-text">
@@ -222,11 +248,16 @@ const SignUp = () => {
             <CustomButton
               title="Verify Email"
               onPress={onVerifyPress}
+              loading={verifying}
               className="mt-5 bg-success-500"
             />
           </View>
-        </ReactNativeModal>
-        <ReactNativeModal isVisible={showSuccessModal}>
+        </AppModal>
+        <AppModal
+          visible={showSuccessModal}
+          onClose={() => setShowSuccessModal(false)}
+          variant="center"
+        >
           <View className="min-h-[300px] rounded-2xl bg-white px-7 py-9 dark:bg-dark-card">
             <Image
               source={images.check}
@@ -255,12 +286,12 @@ const SignUp = () => {
                 } catch {
                   // DB user creation failed; will be retried on next API call
                 }
-                router.push(`/(root)/(tabs)/home`);
+                router.replace(`/(root)/(tabs)/home`);
               }}
               className="mt-5"
             />
           </View>
-        </ReactNativeModal>
+        </AppModal>
       </View>
     </ScrollView>
   );

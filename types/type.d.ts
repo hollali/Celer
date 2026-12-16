@@ -44,7 +44,7 @@ declare interface Ride {
   destination_longitude: number;
   ride_time: number;
   fare_price: number;
-  ride_status: "requested" | "accepted" | "in_progress" | "completed" | "canceled";
+  ride_status: "requested" | "accepted" | "arrived" | "in_progress" | "completed" | "canceled";
   payment_status: "pending" | "paid" | "failed" | "refunded";
   driver_id: number | null;
   user_id: number;
@@ -60,6 +60,7 @@ declare interface Ride {
 
 declare interface ButtonProps extends TouchableOpacityProps {
   title: string;
+  loading?: boolean;
   bgVariant?: "primary" | "secondary" | "danger" | "outline" | "success";
   textVariant?: "primary" | "default" | "secondary" | "danger" | "success";
   IconLeft?: ComponentType<{ size?: number; color?: string }>;
