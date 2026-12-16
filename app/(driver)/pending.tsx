@@ -1,14 +1,49 @@
 import { router } from "expo-router";
+import { useAuth } from "@clerk/clerk-expo";
 import React from "react";
 import { Text, TouchableOpacity, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { Ionicons } from "@expo/vector-icons";
 
 import { useTheme } from "@/lib/ThemeContext";
+import { useFetch } from "@/lib/fetch";
 import { a11y, a11yButton, a11yHeader } from "@/lib/accessibility";
 
 const DriverPending = () => {
   const { isDark } = useTheme();
+  const { getToken, isLoaded } = useAuth();
+
+  const { data: application } = useFetch<{ document_status?: string | null }>(
+    "/(api)/driver-ride?action=check_status",
+    getToken,
+    isLoaded,
+  );
+
+  const documentStatus = application?.document_status;
+  const documentMeta =
+    documentStatus === "verified"
+      ? {
+          title: "Documents verified",
+          description: "Your licence and vehicle documents passed automated checks.",
+          icon: "shield-checkmark-outline" as const,
+          color: "#10B981",
+          bg: "bg-emerald-50 dark:bg-emerald-900/20",
+        }
+      : documentStatus === "needs_review"
+        ? {
+            title: "Documents need review",
+            description: "Some details didn't match. Our team will review them manually.",
+            icon: "alert-circle-outline" as const,
+            color: "#F59E0B",
+            bg: "bg-amber-50 dark:bg-amber-900/20",
+          }
+        : {
+            title: "Documents under review",
+            description: "A human reviewer will check your licence and vehicle documents.",
+            icon: "document-text-outline" as const,
+            color: "#64748B",
+            bg: "bg-slate-100 dark:bg-dark-card",
+          };
 
   return (
     <SafeAreaView className="flex-1 bg-white dark:bg-dark-bg">
@@ -35,6 +70,18 @@ const DriverPending = () => {
           {"\n\n"}
           We'll notify you once your application is approved.
         </Text>
+
+        <View className={`mt-6 w-full flex-row items-center rounded-2xl p-4 ${documentMeta.bg}`}>
+          <Ionicons name={documentMeta.icon} size={20} color={documentMeta.color} />
+          <View className="ml-3 flex-1">
+            <Text className="font-JakartaSemiBold text-sm text-slate-900 dark:text-dark-text">
+              {documentMeta.title}
+            </Text>
+            <Text className="mt-0.5 text-xs text-slate-500 dark:text-dark-text-secondary">
+              {documentMeta.description}
+            </Text>
+          </View>
+        </View>
 
         <View className="mt-8 w-full gap-3">
           <TouchableOpacity

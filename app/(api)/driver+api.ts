@@ -1,5 +1,7 @@
 import sql from "@/lib/neon";
 import { authenticateRequest, unauthorizedResponse } from "@/lib/api-auth";
+import { scoreDriver } from "@/lib/dispatch";
+import { getDistanceKm } from "@/lib/map";
 
 export async function GET(request: Request) {
   try {
@@ -72,9 +74,35 @@ export async function GET(request: Request) {
 
     const response = await query;
 
-    response.sort((a: (typeof response)[0], b: (typeof response)[0]) => b.rating - a.rating);
+    // Rank by proximity, rating and capacity instead of rating alone.
+    interface RankedDriver {
+      id: number;
+      distance_km: number | null;
+      dispatch_score: number;
+      [key: string]: unknown;
+    }
 
-    return Response.json({ data: response }, { status: 200 });
+    const ranked: RankedDriver[] = response.map((driver: Record<string, any>) => {
+      const distanceKm =
+        useLocation && driver.current_latitude != null && driver.current_longitude != null
+          ? getDistanceKm(lat, lng, driver.current_latitude, driver.current_longitude)
+          : null;
+      return {
+        ...driver,
+        id: Number(driver.id),
+        distance_km: distanceKm,
+        dispatch_score: scoreDriver({
+          id: Number(driver.id),
+          distanceKm,
+          rating: Number(driver.rating) || 0,
+          carSeats: Number(driver.car_seats) || 4,
+        }),
+      };
+    });
+
+    ranked.sort((a, b) => b.dispatch_score - a.dispatch_score || a.id - b.id);
+
+    return Response.json({ data: ranked }, { status: 200 });
   } catch (err) {
     console.error("GET /driver error:", err);
     return Response.json({ error: "Internal Server Error" }, { status: 500 });

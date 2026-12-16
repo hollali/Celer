@@ -1,5 +1,6 @@
 import sql from "@/lib/neon";
 import { authenticateRequest, unauthorizedResponse } from "@/lib/api-auth";
+import { generateSupportReply } from "@/lib/support-assistant";
 import { MAX_MESSAGE_LENGTH, RATE_LIMIT_MAX, RATE_LIMIT_WINDOW_MS } from "@/constants";
 
 const VALID_SENDER_TYPES = ["user", "driver", "support", "safety", "promo"] as const;
@@ -14,16 +15,17 @@ async function getConversationAccess(
 ): Promise<{
   senderType: "user" | "driver";
   isRider: boolean;
+  isSupport: boolean;
   senderName?: string;
 } | null> {
   const rows = await sql`
-    SELECT id, user_id, driver_id FROM conversations WHERE id = ${conversationId} LIMIT 1
+    SELECT id, user_id, driver_id, is_support FROM conversations WHERE id = ${conversationId} LIMIT 1
   `;
   const conversation = rows[0];
   if (!conversation) return null;
 
   if (conversation.user_id === user.dbUserId) {
-    return { senderType: "user", isRider: true };
+    return { senderType: "user", isRider: true, isSupport: Boolean(conversation.is_support) };
   }
 
   if (conversation.driver_id) {
@@ -35,6 +37,7 @@ async function getConversationAccess(
       return {
         senderType: "driver",
         isRider: false,
+        isSupport: Boolean(conversation.is_support),
         senderName: `${driver.first_name} ${driver.last_name}`,
       };
     }
@@ -143,6 +146,19 @@ export async function POST(request: Request) {
       return Response.json({ error: "Conversation not found" }, { status: 404 });
     }
 
+    // Context for the support assistant (before inserting the new message).
+    const supportHistory: { sender_type: string; text: string }[] =
+      access.isSupport && access.senderType === "user"
+        ? (
+            (await sql`
+              SELECT sender_type, text FROM messages
+              WHERE conversation_id = ${convId}
+              ORDER BY created_at DESC
+              LIMIT 8
+            `) as { sender_type: string; text: string }[]
+          ).reverse()
+        : [];
+
     const windowStart = new Date(Date.now() - RATE_LIMIT_WINDOW_MS);
     const rateCheck = await sql`
       SELECT COUNT(*)::int as cnt FROM rate_limits
@@ -179,6 +195,23 @@ export async function POST(request: Request) {
             THEN user_unread + 1 ELSE 0 END
       WHERE id = ${convId}
     `;
+
+    // Support conversations get an automatic assistant reply.
+    if (access.isSupport && access.senderType === "user") {
+      try {
+        const reply = await generateSupportReply(trimmedText, supportHistory);
+        await sql`
+          INSERT INTO messages (conversation_id, sender_type, sender_name, text)
+          VALUES (${convId}, 'support', 'Celer Assistant', ${reply})
+        `;
+        await sql`
+          UPDATE conversations SET last_message = ${reply}, last_message_at = NOW()
+          WHERE id = ${convId}
+        `;
+      } catch (e) {
+        console.error("Support assistant failed:", e);
+      }
+    }
 
     return Response.json({ data: result }, { status: 201 });
   } catch (err) {

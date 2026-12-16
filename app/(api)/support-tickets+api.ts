@@ -1,5 +1,7 @@
 import sql from "@/lib/neon";
 import { authenticateRequest, unauthorizedResponse } from "@/lib/api-auth";
+import { completeJson, isAiEnabled } from "@/lib/ai";
+import { suggestPriority } from "@/lib/ai-knowledge";
 
 export async function GET(request: Request) {
   try {
@@ -37,7 +39,32 @@ export async function POST(request: Request) {
     const trimmedSubject = String(subject).trim().slice(0, 200);
     const trimmedMessage = String(message).trim().slice(0, 5000);
     const validPriorities = ["low", "medium", "high", "urgent"];
-    const priorityVal = validPriorities.includes(priority) ? priority : "medium";
+
+    // Explicit user priority wins; otherwise classify with AI, falling back
+    // to keyword heuristics.
+    let priorityVal = validPriorities.includes(priority)
+      ? priority
+      : suggestPriority(trimmedSubject, trimmedMessage);
+
+    if (!priority && isAiEnabled) {
+      const classification = await completeJson<{ priority?: string }>({
+        messages: [
+          {
+            role: "system",
+            content:
+              "Classify a ride-hailing support ticket priority. Valid values: low, medium, high, urgent. Safety, accidents and fraud are urgent.",
+          },
+          {
+            role: "user",
+            content: `Subject: ${trimmedSubject}\n\n${trimmedMessage}`,
+          },
+        ],
+        maxTokens: 40,
+      });
+      if (classification?.priority && validPriorities.includes(classification.priority)) {
+        priorityVal = classification.priority;
+      }
+    }
 
     const result = await sql`
       INSERT INTO support_tickets (user_id, subject, message, priority)

@@ -79,6 +79,9 @@ The app prioritizes a smooth onboarding flow, secure social authentication, and 
 - **Privacy controls** — Persisted analytics/marketing consent, data export, and data deletion with sign-out
 - **Rider ↔ driver chat** — In-ride messaging from both the rider and driver apps
 - **Background location** — Drivers share location while online and during rides (dev build for full background support)
+- **AI support assistant** — Support conversations get instant answers from the Celer knowledge base, with optional LLM-written replies
+- **Smart dispatch** — Nearby drivers ranked by pickup distance, rating and capacity instead of rating alone
+- **Document checks** — Driver onboarding documents are compared with submitted details when an AI vision model is configured, otherwise queued for manual review
 
 ### 📋 Upcoming Features
 
@@ -124,6 +127,7 @@ Statuses: `requested → accepted → arrived → in_progress → completed`, or
 | Notifications | expo-notifications | Push token registration and in-app updates |
 | Testing | Jest + jest-expo | Unit tests for shared logic |
 | CI | GitHub Actions | Typecheck, lint and tests on every push/PR |
+| AI (optional) | OpenAI-compatible LLM | Support replies, ticket triage and document checks with deterministic fallbacks |
 
 ---
 
@@ -195,6 +199,11 @@ celer/
 │   ├── TokenSync.tsx           # Auth + push token registration
 │   └── oAuth.tsx
 ├── lib/                        # Utilities, hooks, helpers
+│   ├── ai.ts                   # Optional OpenAI-compatible LLM client
+│   ├── ai-knowledge.ts         # Support knowledge base + FAQ matching
+│   ├── support-assistant.ts    # Support replies (LLM or fallback)
+│   ├── document-verification.ts# Driver document field checks
+│   ├── dispatch.ts             # Driver ranking score
 │   ├── accessibility.ts        # WCAG a11y factory helpers
 │   ├── api-auth.ts             # Clerk token verification for API routes
 │   ├── map.ts                  # OSRM routing/ETA and distance helpers
@@ -299,6 +308,14 @@ PAYSTACK_SECRET_KEY=sk_test_xxxxxxxxxxxx
 # ── Cloudinary (driver document uploads) ─────────────────────
 EXPO_PUBLIC_CLOUDINARY_CLOUD_NAME=your_cloud_name
 EXPO_PUBLIC_CLOUDINARY_UPLOAD_PRESET=your_upload_preset
+
+# ── AI (optional) ────────────────────────────────────────────
+# Any OpenAI-compatible chat completions endpoint. Without a key the app
+# uses deterministic FAQ matching, keyword triage and manual doc review.
+# AI_API_KEY=your_ai_key
+# AI_BASE_URL=https://api.openai.com/v1
+# AI_MODEL=gpt-4o-mini
+# AI_TIMEOUT_MS=15000
 ```
 
 Only `EXPO_PUBLIC_*` values are exposed to the client; secrets are read by API routes on the server.
@@ -407,6 +424,8 @@ Direct database queries from the client are fine for development and prototyping
 | ✅ Done | Safety toolkit, support tickets, data export and deletion |
 | ✅ Done | Promo codes applied at checkout |
 | ✅ Done | Jest unit tests and GitHub Actions CI |
+| ✅ Done | AI support assistant, ticket triage and dispatch ranking |
+| ✅ Done | Driver document verification (AI vision or manual review) |
 | 🔄 In Progress | Hardening the booking flow (OTP/PIN, vehicle types) |
 | 📋 Planned | WebSocket-based live updates |
 | 📋 Planned | Saved payment methods and in-app wallet |

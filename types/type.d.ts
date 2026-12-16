@@ -32,6 +32,8 @@ declare interface MarkerData {
   last_name: string;
   time?: number;
   price?: string;
+  distance_km?: number | null;
+  dispatch_score?: number;
 }
 
 declare interface Ride {

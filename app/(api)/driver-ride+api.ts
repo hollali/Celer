@@ -1,10 +1,12 @@
 import sql from "@/lib/neon";
 import { authenticateRequest, unauthorizedResponse } from "@/lib/api-auth";
+import { verifyDriverDocuments } from "@/lib/document-verification";
 import { notifyUser } from "@/lib/push-server";
 
 async function findDriverByEmail(email: string) {
   const rows = await sql`
-    SELECT id, status, is_available FROM drivers WHERE email = ${email} LIMIT 1
+    SELECT id, status, is_available, document_status
+    FROM drivers WHERE email = ${email} LIMIT 1
   `;
   return rows[0] || null;
 }
@@ -22,8 +24,13 @@ export async function GET(request: Request) {
       return Response.json(
         {
           data: driver
-            ? { exists: true, status: driver.status, driver_id: driver.id }
-            : { exists: false, status: null, driver_id: null },
+            ? {
+                exists: true,
+                status: driver.status,
+                driver_id: driver.id,
+                document_status: driver.document_status,
+              }
+            : { exists: false, status: null, driver_id: null, document_status: null },
         },
         { status: 200 },
       );
@@ -263,19 +270,32 @@ export async function POST(request: Request) {
 
       const docsJson = JSON.stringify(documents || {});
 
+      // Automated document checks: AI vision when configured, manual review otherwise.
+      const verification = await verifyDriverDocuments({
+        documents: documents || {},
+        expected: {
+          firstName: first_name,
+          lastName: last_name,
+          licenseNumber: license_number,
+          vehiclePlate: vehicle_plate,
+        },
+      });
+
       const result = await sql`
         INSERT INTO drivers (
           clerk_id, first_name, last_name, phone, email,
           vehicle_type, vehicle_make, vehicle_model, vehicle_year,
           vehicle_color, vehicle_plate, car_seats, license_number,
-          documents_url, status, submitted_at, profile_image_url
+          documents_url, status, submitted_at, profile_image_url,
+          document_status, document_checks, document_checked_at
         ) VALUES (
           ${user.clerkId}, ${first_name}, ${last_name}, ${phone}, ${email},
           ${vehicle_type || "Economy"}, ${vehicle_make}, ${vehicle_model}, ${vehicle_year || null},
           ${vehicle_color}, ${vehicle_plate}, ${car_seats || 4}, ${license_number},
-          ${docsJson}::jsonb, 'pending', NOW(), ${documents?.profile_photo || null}
+          ${docsJson}::jsonb, 'pending', NOW(), ${documents?.profile_photo || null},
+          ${verification.status}, ${JSON.stringify(verification.checks)}::jsonb, NOW()
         )
-        RETURNING id, status
+        RETURNING id, status, document_status
       `;
 
       return Response.json(
@@ -283,6 +303,8 @@ export async function POST(request: Request) {
           data: {
             driver_id: result[0].id,
             status: result[0].status,
+            document_status: result[0].document_status,
+            document_summary: verification.summary,
             message: "Driver application submitted successfully",
           },
         },

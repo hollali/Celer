@@ -185,7 +185,11 @@ const Home = () => {
           });
           const list = driversWithTimes || data.data;
           setDrivers(list);
-          const sorted = [...list].sort((a, b) => (a.time ?? Infinity) - (b.time ?? Infinity));
+          const sorted = [...list].sort(
+            (a, b) =>
+              (b.dispatch_score ?? 0) - (a.dispatch_score ?? 0) ||
+              (a.time ?? Infinity) - (b.time ?? Infinity),
+          );
           setSelectedDriver(sorted[0].id);
         } else {
           setDriverError("No drivers available in your area");
@@ -294,7 +298,11 @@ const Home = () => {
         });
         const list = driversWithTimes || data.data;
         setDrivers(list);
-        const sorted = [...list].sort((a, b) => (a.time ?? Infinity) - (b.time ?? Infinity));
+        const sorted = [...list].sort(
+          (a, b) =>
+            (b.dispatch_score ?? 0) - (a.dispatch_score ?? 0) ||
+            (a.time ?? Infinity) - (b.time ?? Infinity),
+        );
         setSelectedDriver(sorted[0].id);
       } else {
         setDriverError("No drivers available in your area");
@@ -617,6 +625,9 @@ const Home = () => {
                         <Text className="text-general-300 dark:text-dark-border">•</Text>
                         <Text className="text-sm text-general-200 dark:text-dark-text-secondary">
                           {assignedDriver.car_seats} seats
+                          {assignedDriver.distance_km != null
+                            ? ` · ${assignedDriver.distance_km.toFixed(1)} km away`
+                            : ""}
                         </Text>
                       </View>
                     </View>
@@ -638,7 +649,7 @@ const Home = () => {
                       📍 {useLocationStore.getState().destinationAddress}
                     </Text>
                     <Text className="mt-1 text-[10px] text-general-200 dark:text-dark-text-tertiary">
-                      Nearest available driver · you'll be matched when you request
+                      Best match · ranked by distance and rating
                     </Text>
                     {routeInfo && (
                       <Text className="mt-1 text-[10px] text-primary-500">

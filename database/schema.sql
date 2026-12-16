@@ -59,6 +59,11 @@ CREATE TABLE IF NOT EXISTS drivers (
 CREATE INDEX IF NOT EXISTS idx_drivers_clerk_id ON drivers(clerk_id);
 CREATE INDEX IF NOT EXISTS idx_drivers_status ON drivers(status);
 
+-- Automated document checks (added later; ALTER keeps existing databases up to date)
+ALTER TABLE drivers ADD COLUMN IF NOT EXISTS document_status TEXT DEFAULT 'manual_review';
+ALTER TABLE drivers ADD COLUMN IF NOT EXISTS document_checks JSONB DEFAULT '[]';
+ALTER TABLE drivers ADD COLUMN IF NOT EXISTS document_checked_at TIMESTAMP;
+
 -- Rides table
 CREATE TABLE IF NOT EXISTS rides (
   ride_id SERIAL PRIMARY KEY,
