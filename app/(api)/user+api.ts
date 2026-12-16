@@ -71,7 +71,16 @@ export async function PATCH(request: Request) {
     if (!user?.dbUserId) return unauthorizedResponse();
 
     const body = await request.json();
-    const { name, email, phone, bio, preferred_vehicle, marketing_opt_in, ride_updates } = body;
+    const {
+      name,
+      email,
+      phone,
+      bio,
+      preferred_vehicle,
+      marketing_opt_in,
+      ride_updates,
+      avatar_url,
+    } = body;
 
     const hasFields =
       name ||
@@ -80,7 +89,8 @@ export async function PATCH(request: Request) {
       bio != null ||
       preferred_vehicle ||
       marketing_opt_in != null ||
-      ride_updates != null;
+      ride_updates != null ||
+      avatar_url != null;
 
     if (!hasFields) {
       return Response.json({ error: "No fields to update" }, { status: 400 });
@@ -94,9 +104,14 @@ export async function PATCH(request: Request) {
     const trimmedVehicle = preferred_vehicle
       ? String(preferred_vehicle).trim().slice(0, 50)
       : undefined;
+    const trimmedAvatar = avatar_url != null ? String(avatar_url).trim().slice(0, 500) : undefined;
 
     if (trimmedEmail && !EMAIL_REGEX.test(trimmedEmail)) {
       return Response.json({ error: "Invalid email format" }, { status: 400 });
+    }
+
+    if (trimmedAvatar && !/^https?:\/\//.test(trimmedAvatar)) {
+      return Response.json({ error: "Invalid avatar URL" }, { status: 400 });
     }
 
     if (trimmedEmail) {
@@ -116,7 +131,8 @@ export async function PATCH(request: Request) {
         bio = COALESCE(${trimmedBio ?? null}, bio),
         preferred_vehicle = COALESCE(${trimmedVehicle ?? null}, preferred_vehicle),
         marketing_opt_in = COALESCE(${marketing_opt_in ?? null}, marketing_opt_in),
-        ride_updates = COALESCE(${ride_updates ?? null}, ride_updates)
+        ride_updates = COALESCE(${ride_updates ?? null}, ride_updates),
+        avatar_url = COALESCE(${trimmedAvatar ?? null}, avatar_url)
       WHERE id = ${user.dbUserId}
       RETURNING *
     `;

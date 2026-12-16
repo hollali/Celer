@@ -105,7 +105,7 @@ export const pickAndUploadImage = async (
     name: asset.fileName ?? "upload.jpg",
   } as unknown as Blob);
   formData.append("upload_preset", CLOUDINARY_UPLOAD_PRESET);
-  formData.append("folder", `celer/drivers/${type}`);
+  formData.append("folder", `celer/uploads/${type}`);
 
   const response = await uploadWithRetry(uploadUrl, formData);
 

@@ -1,8 +1,8 @@
 import { SignedIn, SignedOut, useAuth, useUser } from "@clerk/clerk-expo";
 import { Ionicons, MaterialCommunityIcons } from "@expo/vector-icons";
 import { BlurView } from "expo-blur";
-import { Link, router } from "expo-router";
-import React from "react";
+import { Link, router, useFocusEffect } from "expo-router";
+import React, { useCallback } from "react";
 import { Alert, Image, ScrollView, Text, TouchableOpacity, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { useTheme } from "@/lib/ThemeContext";
@@ -276,17 +276,30 @@ const Profile = () => {
   const { getToken, isLoaded, signOut } = useAuth();
   const { isDark, themeMode, useLiquidGlass } = useTheme();
 
-  const { data: profile } = useFetch<UserProfile>("/(api)/user", getToken, isLoaded);
-  const { data: unreadNotifications } = useFetch<AppNotification[]>(
+  const { data: profile, refetch: refetchProfile } = useFetch<UserProfile>(
+    "/(api)/user",
+    getToken,
+    isLoaded,
+  );
+  const { data: unreadNotifications, refetch: refetchUnread } = useFetch<AppNotification[]>(
     "/(api)/notifications?unread=true",
     getToken,
     isLoaded,
   );
   const unreadCount = unreadNotifications?.length ?? 0;
 
+  // Pick up edits made on the Edit Profile screen (same mounted tab).
+  useFocusEffect(
+    useCallback(() => {
+      if (!isLoaded) return;
+      refetchProfile();
+      refetchUnread();
+    }, [isLoaded, refetchProfile, refetchUnread]),
+  );
+
   const fullName = user?.fullName || "Celer Rider";
   const email = user?.primaryEmailAddress?.emailAddress || "No email available";
-  const avatar = user?.imageUrl;
+  const avatar = profile?.avatar_url || user?.imageUrl;
   const firstLetter = fullName.charAt(0).toUpperCase();
   const joinedDate = user?.createdAt
     ? new Date(user.createdAt).toLocaleDateString("en-US", {

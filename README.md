@@ -66,7 +66,7 @@ The app prioritizes a smooth onboarding flow, secure social authentication, and 
 - **Payment options** — Paystack online payments and in-person cash payment selection
 - **In-app chat** — Conversation list with search, filtering, pinned messages, and unread badges
 - **Ride history** — Past rides with status filtering and spend tracking
-- **Profile & settings** — Avatar-based profile with stats, edit profile, safety settings, legal & privacy controls
+- **Profile & settings** — Avatar upload, editable name/phone/bio, ride preferences and notification settings, stats, safety settings, legal & privacy controls
 - **Rating & reviews** — Star rating with comments after completed rides, synced to driver averages
 - **Live ride tracking** — Status timeline, route line and ETA, driver distance, trip map, call and message buttons
 - **Push notifications** — Device token registration plus in-app alerts for ride and payment events
@@ -365,7 +365,7 @@ All schema changes live in `database/schema.sql` and are idempotent. Apply them 
 npm run migrate
 ```
 
-The script also adds columns to existing databases (e.g. `rides.promo_code`, `rides.excluded_driver_ids`, `push_tokens`).
+The script also adds columns to existing databases (e.g. `rides.promo_code`, `rides.excluded_driver_ids`, `push_tokens`, `users.avatar_url`, `drivers.document_status`).
 
 ### Usage
 
@@ -426,6 +426,7 @@ Direct database queries from the client are fine for development and prototyping
 | ✅ Done | Jest unit tests and GitHub Actions CI |
 | ✅ Done | AI support assistant, ticket triage and dispatch ranking |
 | ✅ Done | Driver document verification (AI vision or manual review) |
+| ✅ Done | Profile editing with avatar upload, validation and unsaved-changes guard |
 | 🔄 In Progress | Hardening the booking flow (OTP/PIN, vehicle types) |
 | 📋 Planned | WebSocket-based live updates |
 | 📋 Planned | Saved payment methods and in-app wallet |
