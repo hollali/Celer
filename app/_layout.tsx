@@ -4,13 +4,14 @@ import { useFonts } from "expo-font";
 import { Stack } from "expo-router";
 import * as SplashScreen from "expo-splash-screen";
 import { useCallback } from "react";
-import { StatusBar, View } from "react-native";
+import { View } from "react-native";
 import "react-native-reanimated";
 import "./global.css";
-import { ThemeProvider } from "@/lib/ThemeContext";
+import { ThemeProvider, useTheme } from "@/lib/ThemeContext";
 import { TokenSync } from "@/components/TokenSync";
 import { NetworkStatus } from "@/components/NetworkStatus";
 import { ErrorBoundary } from "@/components/ErrorBoundary";
+import { ThemedStatusBar } from "@/components/ThemedStatusBar";
 import "@/lib/location-task";
 
 // Prevent the splash screen from auto-hiding before asset loading is complete.
@@ -25,6 +26,23 @@ const publishableKey = process.env.EXPO_PUBLIC_CLERK_PUBLISHABLE_KEY!;
 if (!publishableKey) {
   throw new Error(
     "Missing Publishable Key. Please set EXPO_PUBLIC_CLERK_PUBLISHABLE_KEY in your .env file.",
+  );
+}
+
+function AppStack() {
+  const { isDark } = useTheme();
+  return (
+    <Stack
+      screenOptions={{
+        contentStyle: { backgroundColor: isDark ? "#0B0D12" : "#FFFFFF" },
+      }}
+    >
+      <Stack.Screen name="index" options={{ headerShown: false }} />
+      <Stack.Screen name="(root)" options={{ headerShown: false }} />
+      <Stack.Screen name="(driver)" options={{ headerShown: false }} />
+      <Stack.Screen name="(auth)" options={{ headerShown: false }} />
+      <Stack.Screen name="+not-found" />
+    </Stack>
   );
 }
 
@@ -61,14 +79,8 @@ export default function RootLayout() {
           <NetworkStatus />
           <ThemeProvider>
             <ErrorBoundary>
-              <StatusBar barStyle="dark-content" />
-              <Stack>
-                <Stack.Screen name="index" options={{ headerShown: false }} />
-                <Stack.Screen name="(root)" options={{ headerShown: false }} />
-                <Stack.Screen name="(driver)" options={{ headerShown: false }} />
-                <Stack.Screen name="(auth)" options={{ headerShown: false }} />
-                <Stack.Screen name="+not-found" />
-              </Stack>
+              <ThemedStatusBar />
+              <AppStack />
             </ErrorBoundary>
           </ThemeProvider>
         </View>

@@ -18,7 +18,9 @@ export default function DriverTabLayout() {
   const { isDark, useLiquidGlass } = useTheme();
 
   const tabBarStyle: Record<string, unknown> = {
-    backgroundColor: useLiquidGlass ? "transparent" : isDark ? "#1C1C1E" : "#333333",
+    backgroundColor: useLiquidGlass ? "transparent" : isDark ? "#101319" : "#333333",
+    borderTopWidth: useLiquidGlass ? 0 : 1,
+    borderTopColor: isDark ? "#272D37" : "transparent",
     borderRadius: 50,
     paddingBottom: 0,
     overflow: "hidden",

@@ -3,6 +3,7 @@ import { Text, View } from "react-native";
 import { WebView } from "react-native-webview";
 
 import { calculateRegion, generateMarkersFromData } from "@/lib/map";
+import { useTheme } from "@/lib/ThemeContext";
 import { useDriverStore, useLocationStore } from "@/store";
 import { MarkerData } from "@/types/type";
 
@@ -35,10 +36,12 @@ function buildMapHtml(): string {
   parts.push("  maxZoom: 18,");
   parts.push("  worldCopyJump: false");
   parts.push("}).setView([5.6037, -0.1870], 12);");
-  parts.push('L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {');
-  parts.push("  maxZoom: 19,");
-  parts.push('  attribution: "© OpenStreetMap contributors"');
-  parts.push("}).addTo(map);");
+  parts.push('var lightTiles = "https://tile.openstreetmap.org/{z}/{x}/{y}.png";');
+  parts.push('var darkTiles = "https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png";');
+  parts.push(
+    'var tileLayer = L.tileLayer(lightTiles, { maxZoom: 19, attribution: "© OpenStreetMap contributors © CARTO" }).addTo(map);',
+  );
+  parts.push("var currentDark = false;");
   parts.push(
     "var userMarker = null, userCircle = null, driverMarkers = {}, destMarker = null, routeLine = null;",
   );
@@ -60,6 +63,9 @@ function buildMapHtml(): string {
   parts.push("function handleMessage(data) {");
   parts.push(
     '  if (data.center) { if (data.type === "init") map.setView([data.center.lat, data.center.lng], data.center.zoom); else map.panTo([data.center.lat, data.center.lng], { animate: true, duration: 0.5 }); }',
+  );
+  parts.push(
+    "  if (typeof data.dark === 'boolean' && data.dark !== currentDark) { currentDark = data.dark; tileLayer.setUrl(data.dark ? darkTiles : lightTiles); }",
   );
   parts.push("  if (data.userLat && data.userLng) {");
   parts.push("    if (!userMarker) {");
@@ -150,6 +156,7 @@ interface MapProps {
 }
 
 const Map = ({ userLocation, destination, extraMarkers, route, fitRoute }: MapProps = {}) => {
+  const { isDark } = useTheme();
   const store = useLocationStore();
   const userLatitude = userLocation?.latitude ?? store.userLatitude;
   const userLongitude = userLocation?.longitude ?? store.userLongitude;
@@ -212,6 +219,7 @@ const Map = ({ userLocation, destination, extraMarkers, route, fitRoute }: MapPr
         ? route.map((point) => ({ lat: point.latitude, lng: point.longitude }))
         : null,
       fitRoute: Boolean(fitRoute),
+      dark: isDark,
     });
 
     webViewRef.current.postMessage(message);
@@ -225,13 +233,16 @@ const Map = ({ userLocation, destination, extraMarkers, route, fitRoute }: MapPr
     userLongitude,
     route,
     fitRoute,
+    isDark,
   ]);
 
   if (mapError) {
     return (
       <View style={{ flex: 1 }}>
-        <View className="flex-1 items-center justify-center bg-general-500">
-          <Text className="font-JakartaMedium text-secondary-700">Map unavailable</Text>
+        <View className="flex-1 items-center justify-center bg-general-500 dark:bg-dark-card">
+          <Text className="font-JakartaMedium text-secondary-700 dark:text-dark-text-secondary">
+            Map unavailable
+          </Text>
         </View>
       </View>
     );
@@ -278,6 +289,7 @@ const Map = ({ userLocation, destination, extraMarkers, route, fitRoute }: MapPr
                 ? route.map((point) => ({ lat: point.latitude, lng: point.longitude }))
                 : null,
               fitRoute: Boolean(fitRoute),
+              dark: isDark,
             });
             webViewRef.current?.postMessage(initMessage);
           }, 1500);

@@ -6,7 +6,7 @@ import { a11yButton } from "@/lib/accessibility";
 const getBgVariantStyle = (variant: ButtonProps["bgVariant"]) => {
   switch (variant) {
     case "secondary":
-      return "bg-gray-500 dark:bg-dark-text-secondary";
+      return "bg-gray-500 dark:bg-dark-elevated";
     case "danger":
       return "bg-red-500";
     case "success":

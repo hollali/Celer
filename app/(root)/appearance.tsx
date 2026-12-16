@@ -153,11 +153,26 @@ const Appearance = () => {
           <Text className="mt-1 text-xs text-slate-500 dark:text-dark-text-secondary">
             {resolvedTheme === "dark" ? "Dark mode is active" : "Light mode is active"}
           </Text>
-          <View className="mt-3 h-2 overflow-hidden rounded-full bg-slate-100 dark:bg-dark-border">
-            <View
-              className={`h-full rounded-full ${resolvedTheme === "dark" ? "ml-auto bg-primary-500" : "bg-amber-400"}`}
-              style={{ width: "50%" }}
-            />
+          {/* Live palette preview for the active theme */}
+          <View className="mt-3 flex-row gap-2">
+            {[
+              { label: "Background", color: isDark ? "#0B0D12" : "#FFFFFF" },
+              { label: "Card", color: isDark ? "#161A21" : "#F8FAFC" },
+              { label: "Text", color: isDark ? "#F3F6FA" : "#0F172A" },
+            ].map((token) => (
+              <View
+                key={token.label}
+                className="flex-1 items-center rounded-xl border border-slate-200 p-2 dark:border-dark-border"
+              >
+                <View
+                  className="h-8 w-full rounded-md border border-slate-200 dark:border-dark-border"
+                  style={{ backgroundColor: token.color }}
+                />
+                <Text className="mt-1 font-JakartaMedium text-[10px] text-slate-500 dark:text-dark-text-secondary">
+                  {token.label}
+                </Text>
+              </View>
+            ))}
           </View>
         </View>
 

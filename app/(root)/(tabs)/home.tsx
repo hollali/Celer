@@ -419,7 +419,7 @@ const Home = () => {
           </TouchableOpacity>
           <TouchableOpacity
             onPress={() => router.push("/profile")}
-            className="h-10 w-10 items-center justify-center overflow-hidden rounded-full bg-general-300"
+            className="h-10 w-10 items-center justify-center overflow-hidden rounded-full bg-general-300 dark:bg-dark-card"
             {...a11yButton("View profile", "Navigate to your account settings")}
           >
             {user?.imageUrl ? (
@@ -496,7 +496,7 @@ const Home = () => {
       )}
 
       {/* Map */}
-      <View className="mx-5 mt-4 flex-1 overflow-hidden rounded-2xl">
+      <View className="mx-5 mt-4 flex-1 overflow-hidden rounded-2xl border border-slate-200 dark:border-dark-border">
         <Map route={routeLine} fitRoute />
       </View>
 
@@ -536,7 +536,7 @@ const Home = () => {
               <TouchableOpacity
                 onPress={handleRefresh}
                 activeOpacity={0.7}
-                className="mb-2 flex-row items-center rounded-xl bg-white px-4 py-3 dark:bg-dark-card"
+                className="mb-2 flex-row items-center rounded-xl bg-white px-4 py-3 dark:bg-dark-elevated"
                 {...a11yButton(
                   "Pickup location",
                   "Rides start from your current location. Tap to refresh it.",
@@ -556,8 +556,18 @@ const Home = () => {
               <PlaceInput
                 icon={icons.target}
                 initialLocation="Where to?"
-                containerStyle={useLiquidGlass ? "bg-white/40" : "bg-white"}
-                textInputBackgroundColor={useLiquidGlass ? "rgba(255,255,255,0.5)" : "#F5F5F5"}
+                containerStyle={
+                  useLiquidGlass ? "bg-white/40" : isDark ? "bg-dark-card" : "bg-white"
+                }
+                textInputBackgroundColor={
+                  useLiquidGlass
+                    ? isDark
+                      ? "rgba(255,255,255,0.06)"
+                      : "rgba(255,255,255,0.5)"
+                    : isDark
+                      ? "#0F1218"
+                      : "#F5F5F5"
+                }
                 handlePress={handleDestinationPress}
               />
             </>
@@ -599,7 +609,7 @@ const Home = () => {
                   />
                 </View>
               ) : assignedDriver ? (
-                <View className="mb-3 rounded-2xl border border-slate-100 bg-white p-4 dark:border-dark-border dark:bg-dark-card">
+                <View className="mb-3 rounded-2xl border border-slate-100 bg-white p-4 dark:border-dark-border dark:bg-dark-elevated">
                   <View className="flex-row items-center">
                     <View className="mr-3 h-14 w-14 items-center justify-center overflow-hidden rounded-full bg-general-300 dark:bg-dark-bg">
                       {assignedDriver.profile_image_url ? (
